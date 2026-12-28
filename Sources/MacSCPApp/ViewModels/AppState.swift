@@ -52,7 +52,10 @@ public final class AppState {
     public var appearanceMode: AppearanceMode {
         didSet {
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.appearanceKey)
-            appearanceMode.applyToApplication()
+            let mode = appearanceMode
+            DispatchQueue.main.async {
+                mode.applyToApplication()
+            }
         }
     }
 

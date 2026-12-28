@@ -266,31 +266,32 @@ struct MainWindowView: View {
                     }
                     .help("New NiscalaSCP update available!")
                 }
+            }
 
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     appState.showHelpSheet = true
                 } label: {
                     Label("Help", systemImage: "questionmark.circle")
                 }
                 .help("NiscalaSCP Help Center (⌘?)")
+            }
 
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    ForEach(AppearanceMode.allCases) { mode in
-                        Button {
-                            appState.appearanceMode = mode
-                        } label: {
-                            HStack {
-                                Label(mode.displayName, systemImage: mode.iconName)
-                                if appState.appearanceMode == mode {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
+                    Picker("Theme", selection: $appState.appearanceMode) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            Label(mode.displayName, systemImage: mode.iconName)
+                                .tag(mode)
                         }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 } label: {
-                    Label(appState.appearanceMode.displayName, systemImage: appState.appearanceMode.iconName)
+                    Image(systemName: appState.appearanceMode.iconName)
+                        .accessibilityLabel("Theme: \(appState.appearanceMode.displayName)")
                 }
-                .help("Theme: Auto / Light / Dark")
+                .help("Theme: \(appState.appearanceMode.displayName) (Auto / Light / Dark)")
             }
         }
         .sheet(isPresented: $appState.showConnectionSheet) {
@@ -402,9 +403,9 @@ struct MainWindowView: View {
         } message: {
             Text(appState.errorMessage ?? "")
         }
-        .preferredColorScheme(appState.appearanceMode.colorScheme)
         .frame(minWidth: 1020, minHeight: 640)
         .onAppear {
+            appState.appearanceMode.applyToApplication()
             if !appState.terminal.isRunning {
                 appState.terminal.startLocalShell(directory: appState.localPath)
             }

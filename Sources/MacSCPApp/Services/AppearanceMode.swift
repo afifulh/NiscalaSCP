@@ -34,13 +34,18 @@ public enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
 
     @MainActor
     public func applyToApplication() {
+        let targetAppearance: NSAppearance?
         switch self {
         case .auto:
-            NSApp?.appearance = nil
+            targetAppearance = nil
         case .light:
-            NSApp?.appearance = NSAppearance(named: .aqua)
+            targetAppearance = NSAppearance(named: .aqua)
         case .dark:
-            NSApp?.appearance = NSAppearance(named: .darkAqua)
+            targetAppearance = NSAppearance(named: .darkAqua)
+        }
+        NSApp?.appearance = targetAppearance
+        for window in NSApp?.windows ?? [] {
+            window.appearance = targetAppearance
         }
     }
 }
