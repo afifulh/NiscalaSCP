@@ -194,7 +194,7 @@ struct MainWindowView: View {
 
                 if appState.isConnected {
                     Button {
-                        Task { await appState.disconnect() }
+                        appState.requestDisconnectActive()
                     } label: {
                         Label("Disconnect", systemImage: "eject")
                     }
@@ -418,6 +418,27 @@ struct MainWindowView: View {
             if let pending = appState.pendingDelete {
                 Text("This will permanently delete \(pending.entries.map(\.name).joined(separator: ", ")).")
             }
+        }
+        .confirmationDialog(
+            appState.pendingCloseSession?.isDisconnectOnly == true
+                ? "Disconnect from '\(appState.pendingCloseSession?.sessionTitle ?? "Session")'?"
+                : "Close Session '\(appState.pendingCloseSession?.sessionTitle ?? "Session")'?",
+            isPresented: Binding(
+                get: { appState.pendingCloseSession != nil },
+                set: { if !$0 { appState.pendingCloseSession = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = appState.pendingCloseSession {
+                Button(pending.isDisconnectOnly ? "Disconnect" : "Close Session", role: .destructive) {
+                    Task { await appState.confirmCloseSession(pending) }
+                }
+                Button("Cancel", role: .cancel) {
+                    appState.pendingCloseSession = nil
+                }
+            }
+        } message: {
+            Text("Active transfers and the embedded SSH terminal for this session will be terminated.")
         }
         .alert("Error", isPresented: Binding(
             get: { appState.errorMessage != nil },

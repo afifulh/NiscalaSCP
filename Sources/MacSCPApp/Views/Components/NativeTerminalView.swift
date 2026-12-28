@@ -640,24 +640,13 @@ final class TerminalNSTextView: NSTextView {
             } else if mode == 0, cursorLocation < storage.length {
                 storage.deleteCharacters(in: NSRange(location: cursorLocation, length: storage.length - cursorLocation))
             }
-        case "H", "f": // Cursor Position (used heavily by HPE/Aruba & Cisco switches in normal mode)
+        case "H", "f": // Cursor Position (reposition within current line without inserting spurious newlines)
             let col = params.count >= 2 ? max(1, params[1]) : 1
-            if col == 1 {
-                if cursorLocation > lineStartLocation {
-                    cursorLocation = storage.length
-                    appendAttributed("\n", in: storage)
-                    lineStartLocation = storage.length
-                    cursorLocation = storage.length
-                } else {
-                    cursorLocation = lineStartLocation
-                }
-            } else {
-                let targetOffset = lineStartLocation + (col - 1)
-                if targetOffset > storage.length {
-                    appendAttributed(String(repeating: " ", count: targetOffset - storage.length), in: storage)
-                }
-                cursorLocation = min(storage.length, targetOffset)
+            let targetOffset = lineStartLocation + (col - 1)
+            if targetOffset > storage.length {
+                appendAttributed(String(repeating: " ", count: targetOffset - storage.length), in: storage)
             }
+            cursorLocation = min(storage.length, max(lineStartLocation, targetOffset))
         case "P": // Delete Character (DCH — used by switches on Backspace)
             let n = max(1, params.first ?? 1)
             if cursorLocation < storage.length {

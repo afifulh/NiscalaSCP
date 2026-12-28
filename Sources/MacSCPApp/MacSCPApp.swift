@@ -34,6 +34,21 @@ final class NiscalaSCPAppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let appState, appState.activeConnectedTabCount > 0 else {
+            return .terminateNow
+        }
+        let count = appState.activeConnectedTabCount
+        let alert = NSAlert()
+        alert.messageText = "Quit NiscalaSCP?"
+        alert.informativeText = "You have \(count) active remote session\(count == 1 ? "" : "s"). Quitting will disconnect and terminate all SSH terminals."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Quit & Disconnect")
+        alert.addButton(withTitle: "Cancel")
+        let response = alert.runModal()
+        return response == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         appState?.terminateAllSessionsSync()
     }
@@ -87,8 +102,7 @@ struct NiscalaSCPApplication: App {
                 .keyboardShortcut("t", modifiers: .command)
 
                 Button("Close Active Tab") {
-                    let id = appState.activeTabID
-                    Task { await appState.closeTab(id: id) }
+                    appState.requestCloseTab(id: appState.activeTabID)
                 }
                 .keyboardShortcut("w", modifiers: .command)
 

@@ -13,7 +13,7 @@ struct SessionTabBar: View {
                         canClose: appState.tabs.count > 1 || tab.isConnected,
                         onSelect: { appState.selectTab(id: tab.id) },
                         onClose: {
-                            Task { await appState.closeTab(id: tab.id) }
+                            appState.requestCloseTab(id: tab.id)
                         }
                     )
                 }

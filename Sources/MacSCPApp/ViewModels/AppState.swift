@@ -43,6 +43,30 @@ public struct PendingVaultUnlockPrompt: Identifiable {
     public let onUnlocked: @MainActor () async -> Void
 }
 
+public enum PendingCloseSession: Identifiable, Sendable {
+    case closeTab(id: UUID, title: String)
+    case disconnectActive(title: String)
+
+    public var id: String {
+        switch self {
+        case .closeTab(let id, _): return "close-\(id.uuidString)"
+        case .disconnectActive(let title): return "disconnect-\(title)"
+        }
+    }
+
+    public var sessionTitle: String {
+        switch self {
+        case .closeTab(_, let title), .disconnectActive(let title):
+            return title
+        }
+    }
+
+    public var isDisconnectOnly: Bool {
+        if case .disconnectActive = self { return true }
+        return false
+    }
+}
+
 private struct QueuedTransferContext {
     let tabID: UUID
     let client: any RemoteFileSystem
@@ -202,6 +226,7 @@ public final class AppState {
     public var pendingConflictPrompt: PendingConflictPrompt?
     public var pendingVaultUnlockPrompt: PendingVaultUnlockPrompt?
     public var pendingFileDiff: PendingFileDiff?
+    public var pendingCloseSession: PendingCloseSession?
     public var infoBannerMessage: String?
 
     // In-memory-only password manager unlock sessions (never written to disk)
@@ -858,6 +883,36 @@ public final class AppState {
     public func disconnect() async {
         await activeTab.disconnect(restartLocalTerminalAt: localPath)
         log("Disconnected.")
+    }
+
+    public var activeConnectedTabCount: Int {
+        tabs.filter { $0.isConnected || $0.isConnecting }.count
+    }
+
+    public func requestCloseTab(id: UUID) {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        if tab.isConnected || tab.isConnecting {
+            pendingCloseSession = .closeTab(id: id, title: tab.title)
+        } else {
+            Task { await closeTab(id: id) }
+        }
+    }
+
+    public func requestDisconnectActive() {
+        let tab = activeTab
+        if tab.isConnected || tab.isConnecting {
+            pendingCloseSession = .disconnectActive(title: tab.title)
+        }
+    }
+
+    public func confirmCloseSession(_ pending: PendingCloseSession) async {
+        pendingCloseSession = nil
+        switch pending {
+        case .closeTab(let id, _):
+            await closeTab(id: id)
+        case .disconnectActive:
+            await disconnect()
+        }
     }
 
     public func terminateAllSessionsSync() {
