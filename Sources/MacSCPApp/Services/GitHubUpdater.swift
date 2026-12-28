@@ -210,7 +210,8 @@ public final class GitHubUpdater {
             mv "\(extractedApp.path)" "\(targetAppPath)"
             xattr -dr com.apple.quarantine "\(targetAppPath)" 2>/dev/null || true
             rm -rf "\(stagingRoot.path)"
-            open -n "\(targetAppPath)"
+            sleep 0.4
+            open "\(targetAppPath)"
             """
             try script.write(to: scriptURL, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: scriptURL.path)

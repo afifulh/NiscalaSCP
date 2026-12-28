@@ -30,5 +30,6 @@ if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
 fi
 
 chmod +x "$MACOS_DIR/$APP_NAME"
+codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
 echo "Done! Launch with: open \"$APP_BUNDLE\""

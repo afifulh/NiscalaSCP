@@ -5,6 +5,26 @@ import SwiftUI
 final class NiscalaSCPAppDelegate: NSObject, NSApplicationDelegate {
     weak var appState: AppState?
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            for window in NSApp.windows {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            for window in sender.windows {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+        sender.activate(ignoringOtherApps: true)
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         appState?.terminateAllSessionsSync()
     }
@@ -14,11 +34,6 @@ final class NiscalaSCPAppDelegate: NSObject, NSApplicationDelegate {
 struct NiscalaSCPApplication: App {
     @NSApplicationDelegateAdaptor(NiscalaSCPAppDelegate.self) private var appDelegate
     @State private var appState = AppState()
-
-    init() {
-        NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.activate(ignoringOtherApps: true)
-    }
 
     var body: some Scene {
         WindowGroup("NiscalaSCP") {
