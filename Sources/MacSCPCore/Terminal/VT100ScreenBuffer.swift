@@ -89,6 +89,43 @@ public struct VT100ScreenBuffer: Sendable {
         case "G": // CHA
             let c = max(1, params.first ?? 1) - 1
             cursorCol = min(cols - 1, c)
+        case "d": // VPA (1-based row)
+            let r = max(1, params.first ?? 1) - 1
+            cursorRow = min(rows - 1, r)
+        case "E": // CNL (next line col 0)
+            let n = max(1, params.first ?? 1)
+            cursorRow = min(rows - 1, cursorRow + n)
+            cursorCol = 0
+        case "F": // CPL (prev line col 0)
+            let n = max(1, params.first ?? 1)
+            cursorRow = max(0, cursorRow - n)
+            cursorCol = 0
+        case "P": // DCH (delete characters)
+            let n = max(1, params.first ?? 1)
+            let row = grid[cursorRow]
+            var next = Array(row[0..<cursorCol])
+            if cursorCol + n < cols {
+                next.append(contentsOf: row[(cursorCol + n)..<cols])
+            }
+            while next.count < cols { next.append(" ") }
+            grid[cursorRow] = next
+        case "X": // ECH (erase characters)
+            let n = max(1, params.first ?? 1)
+            for c in cursorCol..<min(cols, cursorCol + n) {
+                grid[cursorRow][c] = " "
+            }
+        case "L": // IL (insert blank lines)
+            let n = max(1, params.first ?? 1)
+            for _ in 0..<min(n, rows - cursorRow) {
+                grid.insert(Array(repeating: " ", count: cols), at: cursorRow)
+                grid.removeLast()
+            }
+        case "M": // DL (delete lines)
+            let n = max(1, params.first ?? 1)
+            for _ in 0..<min(n, rows - cursorRow) {
+                grid.remove(at: cursorRow)
+                grid.append(Array(repeating: " ", count: cols))
+            }
         case "J": // ED
             let mode = params.first ?? 0
             if mode == 2 || mode == 3 {
@@ -99,6 +136,13 @@ public struct VT100ScreenBuffer: Sendable {
                     for r in (cursorRow + 1)..<rows {
                         grid[r] = Array(repeating: " ", count: cols)
                     }
+                }
+            } else if mode == 1 {
+                for r in 0..<cursorRow {
+                    grid[r] = Array(repeating: " ", count: cols)
+                }
+                for c in 0...min(cursorCol, cols - 1) {
+                    grid[cursorRow][c] = " "
                 }
             }
         case "K": // EL

@@ -127,12 +127,15 @@ final class TerminalNSTextView: NSTextView {
     }
 
     private var currentForeground: NSColor = MaterialTheme.terminalForegroundNS
+    private var currentBackground: NSColor? = nil
     private var isBold = false
     private var lineStartLocation: Int = 0
     private var cursorLocation: Int = 0
     private var escapeBuffer = Data()
+    private var pendingUTF8: [UInt8] = []
     private var inEscape = false
     private var inOSC = false
+    private var isCursorVisible = true
 
     // Visible blinking terminal cursor
     private var isTerminalFocused = false
@@ -278,6 +281,7 @@ final class TerminalNSTextView: NSTextView {
         }
 
         let cursorColor = NSColor(srgbRed: 0.54, green: 0.71, blue: 0.98, alpha: 0.85)
+        if !isCursorVisible { return }
         if isTerminalFocused {
             if cursorBlinkOn {
                 cursorColor.setFill()
@@ -422,9 +426,12 @@ final class TerminalNSTextView: NSTextView {
         lineStartLocation = 0
         cursorLocation = 0
         currentForeground = MaterialTheme.terminalForegroundNS
+        currentBackground = nil
         isBold = false
         inEscape = false
         inOSC = false
+        isCursorVisible = true
+        pendingUTF8.removeAll()
         isAlternateScreen = false
         savedNormalTranscript = nil
         altScreen.clearAll()
@@ -439,12 +446,44 @@ final class TerminalNSTextView: NSTextView {
 
         func flushPlain() {
             guard !plainBuffer.isEmpty else { return }
-            let text = String(decoding: plainBuffer, as: UTF8.self)
+            var combined = pendingUTF8
+            combined.append(contentsOf: plainBuffer)
             plainBuffer.removeAll(keepingCapacity: true)
-            if isAlternateScreen {
-                for ch in text { altScreen.putCharacter(ch) }
-            } else {
-                insertOrOverwrite(text, in: storage)
+            pendingUTF8.removeAll(keepingCapacity: true)
+
+            // Hold back any trailing incomplete UTF-8 sequence so multi-byte box-drawing/Unicode
+            // glyphs never turn into U+FFFD replacement characters across PTY read chunks.
+            var validEnd = combined.count
+            if !combined.isEmpty {
+                var back = 1
+                while back <= min(3, combined.count) {
+                    let b = combined[combined.count - back]
+                    if (b & 0xC0) == 0x80 {
+                        back += 1
+                    } else {
+                        let expectedLen: Int
+                        if (b & 0xE0) == 0xC0 { expectedLen = 2 }
+                        else if (b & 0xF0) == 0xE0 { expectedLen = 3 }
+                        else if (b & 0xF8) == 0xF0 { expectedLen = 4 }
+                        else { expectedLen = 1 }
+                        if back < expectedLen {
+                            validEnd = combined.count - back
+                        }
+                        break
+                    }
+                }
+            }
+
+            if validEnd < combined.count {
+                pendingUTF8 = Array(combined[validEnd..<combined.count])
+            }
+            if validEnd > 0 {
+                let text = String(decoding: combined[0..<validEnd], as: UTF8.self)
+                if isAlternateScreen {
+                    for ch in text { altScreen.putCharacter(ch) }
+                } else {
+                    insertOrOverwrite(text, in: storage)
+                }
             }
         }
 
@@ -570,14 +609,16 @@ final class TerminalNSTextView: NSTextView {
     private func insertOrOverwrite(_ text: String, in storage: NSTextStorage) {
         let attr = makeAttributed(text)
         let len = attr.length
-        if cursorLocation < storage.length {
-            let available = storage.length - cursorLocation
+        let lineEnd = endOfCurrentLine(in: storage)
+        if cursorLocation < lineEnd {
+            let available = lineEnd - cursorLocation
             let replaceLen = min(available, len)
             storage.replaceCharacters(in: NSRange(location: cursorLocation, length: replaceLen), with: attr)
             cursorLocation += len
         } else {
-            storage.append(attr)
-            cursorLocation = storage.length
+            // Insert before trailing '\n' so we never overwrite or merge lines
+            storage.replaceCharacters(in: NSRange(location: min(cursorLocation, storage.length), length: 0), with: attr)
+            cursorLocation += len
         }
     }
 
@@ -586,10 +627,14 @@ final class TerminalNSTextView: NSTextView {
     }
 
     private func makeAttributed(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: isBold ? boldFont : baseFont,
             .foregroundColor: currentForeground
-        ])
+        ]
+        if let bg = currentBackground {
+            attrs[.backgroundColor] = bg
+        }
+        return NSAttributedString(string: text, attributes: attrs)
     }
 
     private func handleCSI(_ seq: String, in storage: NSTextStorage) {
@@ -598,25 +643,31 @@ final class TerminalNSTextView: NSTextView {
         let cmd = seq.last!
         let paramsStr = String(seq.dropFirst().dropLast())
 
-        // Handle DEC Private Mode (?1049h / ?1049l / ?47h / ?47l) for Alternate Screen TUI
+        // Handle DEC Private Mode (?1049h/l, ?25h/l cursor visibility, ?2026h/l sync, ?2004h/l bracketed paste)
         if paramsStr.hasPrefix("?") {
             let decCodes = paramsStr.dropFirst().split(separator: ";").compactMap { Int($0) }
-            if cmd == "h", decCodes.contains(1049) || decCodes.contains(47) || decCodes.contains(1047) {
-                if !isAlternateScreen {
-                    savedNormalTranscript = NSAttributedString(attributedString: storage)
-                    savedNormalCursorLocation = cursorLocation
-                    savedNormalLineStart = lineStartLocation
-                    isAlternateScreen = true
-                    altScreen.clearAll()
+            if cmd == "h" {
+                if decCodes.contains(25) { isCursorVisible = true }
+                if decCodes.contains(1049) || decCodes.contains(47) || decCodes.contains(1047) {
+                    if !isAlternateScreen {
+                        savedNormalTranscript = NSAttributedString(attributedString: storage)
+                        savedNormalCursorLocation = cursorLocation
+                        savedNormalLineStart = lineStartLocation
+                        isAlternateScreen = true
+                        altScreen.clearAll()
+                    }
                 }
-            } else if cmd == "l", decCodes.contains(1049) || decCodes.contains(47) || decCodes.contains(1047) {
-                if isAlternateScreen {
-                    isAlternateScreen = false
-                    if let saved = savedNormalTranscript {
-                        storage.setAttributedString(saved)
-                        cursorLocation = min(savedNormalCursorLocation, storage.length)
-                        lineStartLocation = min(savedNormalLineStart, storage.length)
-                        savedNormalTranscript = nil
+            } else if cmd == "l" {
+                if decCodes.contains(25) { isCursorVisible = false }
+                if decCodes.contains(1049) || decCodes.contains(47) || decCodes.contains(1047) {
+                    if isAlternateScreen {
+                        isAlternateScreen = false
+                        if let saved = savedNormalTranscript {
+                            storage.setAttributedString(saved)
+                            cursorLocation = min(savedNormalCursorLocation, storage.length)
+                            lineStartLocation = min(savedNormalLineStart, storage.length)
+                            savedNormalTranscript = nil
+                        }
                     }
                 }
             }
@@ -638,15 +689,16 @@ final class TerminalNSTextView: NSTextView {
             applySGR(params.isEmpty ? [0] : params)
         case "K": // Erase in line
             let mode = params.first ?? 0
-            if mode == 0, cursorLocation < storage.length {
-                storage.deleteCharacters(in: NSRange(location: cursorLocation, length: storage.length - cursorLocation))
+            let lineEnd = endOfCurrentLine(in: storage)
+            if mode == 0, cursorLocation < lineEnd {
+                storage.deleteCharacters(in: NSRange(location: cursorLocation, length: lineEnd - cursorLocation))
             } else if mode == 1, cursorLocation > lineStartLocation {
                 let count = min(cursorLocation, storage.length) - lineStartLocation
                 if count > 0 {
                     storage.replaceCharacters(in: NSRange(location: lineStartLocation, length: count), with: makeAttributed(String(repeating: " ", count: count)))
                 }
-            } else if mode == 2, lineStartLocation <= storage.length {
-                storage.deleteCharacters(in: NSRange(location: lineStartLocation, length: storage.length - lineStartLocation))
+            } else if mode == 2, lineStartLocation <= lineEnd {
+                storage.deleteCharacters(in: NSRange(location: lineStartLocation, length: lineEnd - lineStartLocation))
                 cursorLocation = lineStartLocation
             }
         case "J": // Erase in display (clear screen)
@@ -658,6 +710,20 @@ final class TerminalNSTextView: NSTextView {
             } else if mode == 0, cursorLocation < storage.length {
                 storage.deleteCharacters(in: NSRange(location: cursorLocation, length: storage.length - cursorLocation))
             }
+        case "A": // Cursor Up (essential for modern CLI TUIs like Antigravity CLI, Ink, Bubbletea)
+            let n = max(1, params.first ?? 1)
+            let col = max(0, cursorLocation - lineStartLocation)
+            moveLineUp(by: n, targetCol: col, in: storage)
+        case "B": // Cursor Down
+            let n = max(1, params.first ?? 1)
+            let col = max(0, cursorLocation - lineStartLocation)
+            moveLineDown(by: n, targetCol: col, in: storage)
+        case "E": // Cursor Next Line (col 0)
+            let n = max(1, params.first ?? 1)
+            moveLineDown(by: n, targetCol: 0, in: storage)
+        case "F": // Cursor Previous Line (col 0)
+            let n = max(1, params.first ?? 1)
+            moveLineUp(by: n, targetCol: 0, in: storage)
         case "H", "f": // Cursor Position (reposition within current line without inserting spurious newlines)
             let col = params.count >= 2 ? max(1, params[1]) : 1
             let targetOffset = lineStartLocation + (col - 1)
@@ -667,14 +733,16 @@ final class TerminalNSTextView: NSTextView {
             cursorLocation = min(storage.length, max(lineStartLocation, targetOffset))
         case "P": // Delete Character (DCH — used by switches on Backspace)
             let n = max(1, params.first ?? 1)
-            if cursorLocation < storage.length {
-                let delLen = min(n, storage.length - cursorLocation)
+            let lineEnd = endOfCurrentLine(in: storage)
+            if cursorLocation < lineEnd {
+                let delLen = min(n, lineEnd - cursorLocation)
                 storage.deleteCharacters(in: NSRange(location: cursorLocation, length: delLen))
             }
         case "X": // Erase Character (ECH)
             let n = max(1, params.first ?? 1)
-            if cursorLocation < storage.length {
-                let eraseLen = min(n, storage.length - cursorLocation)
+            let lineEnd = endOfCurrentLine(in: storage)
+            if cursorLocation < lineEnd {
+                let eraseLen = min(n, lineEnd - cursorLocation)
                 storage.replaceCharacters(in: NSRange(location: cursorLocation, length: eraseLen), with: makeAttributed(String(repeating: " ", count: eraseLen)))
             }
         case "D": // Cursor left
@@ -682,25 +750,119 @@ final class TerminalNSTextView: NSTextView {
             cursorLocation = max(lineStartLocation, cursorLocation - n)
         case "C": // Cursor right
             let n = max(1, params.first ?? 1)
-            cursorLocation = min(storage.length, cursorLocation + n)
+            let target = cursorLocation + n
+            let lineEnd = endOfCurrentLine(in: storage)
+            if target > lineEnd {
+                let pad = target - lineEnd
+                storage.replaceCharacters(in: NSRange(location: lineEnd, length: 0), with: makeAttributed(String(repeating: " ", count: pad)))
+            }
+            cursorLocation = min(storage.length, target)
         case "G": // Cursor horizontal absolute
             let col = max(1, params.first ?? 1) - 1
-            cursorLocation = min(storage.length, lineStartLocation + col)
+            let target = lineStartLocation + col
+            let lineEnd = endOfCurrentLine(in: storage)
+            if target > lineEnd {
+                let pad = target - lineEnd
+                storage.replaceCharacters(in: NSRange(location: lineEnd, length: 0), with: makeAttributed(String(repeating: " ", count: pad)))
+            }
+            cursorLocation = min(storage.length, target)
         default:
             break
         }
     }
 
+    private func endOfCurrentLine(in storage: NSTextStorage) -> Int {
+        let ns = storage.string as NSString
+        let len = ns.length
+        guard lineStartLocation < len else { return len }
+        let searchRange = NSRange(location: lineStartLocation, length: len - lineStartLocation)
+        let nl = ns.range(of: "\n", options: [], range: searchRange)
+        return nl.location == NSNotFound ? len : nl.location
+    }
+
+    private func moveLineUp(by count: Int, targetCol: Int, in storage: NSTextStorage) {
+        let ns = storage.string as NSString
+        var start = min(lineStartLocation, ns.length)
+        for _ in 0..<count {
+            if start <= 0 { break }
+            let searchEnd = start - 1 // step before preceding '\n'
+            if searchEnd <= 0 {
+                start = 0
+                break
+            }
+            let prev = ns.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: searchEnd))
+            start = prev.location == NSNotFound ? 0 : prev.location + 1
+        }
+        lineStartLocation = start
+        let lineEnd = endOfCurrentLine(in: storage)
+        let target = lineStartLocation + targetCol
+        if target > lineEnd {
+            let pad = target - lineEnd
+            storage.replaceCharacters(in: NSRange(location: lineEnd, length: 0), with: makeAttributed(String(repeating: " ", count: pad)))
+        }
+        cursorLocation = min(storage.length, target)
+    }
+
+    private func moveLineDown(by count: Int, targetCol: Int, in storage: NSTextStorage) {
+        for _ in 0..<count {
+            let lineEnd = endOfCurrentLine(in: storage)
+            if lineEnd < storage.length {
+                lineStartLocation = lineEnd + 1
+            } else {
+                appendAttributed("\n", in: storage)
+                lineStartLocation = storage.length
+            }
+        }
+        let lineEnd = endOfCurrentLine(in: storage)
+        let target = lineStartLocation + targetCol
+        if target > lineEnd {
+            let pad = target - lineEnd
+            storage.replaceCharacters(in: NSRange(location: lineEnd, length: 0), with: makeAttributed(String(repeating: " ", count: pad)))
+        }
+        cursorLocation = min(storage.length, target)
+    }
+
     private func applySGR(_ codes: [Int]) {
-        for code in codes {
+        var i = 0
+        while i < codes.count {
+            let code = codes[i]
             switch code {
             case 0:
                 currentForeground = MaterialTheme.terminalForegroundNS
+                currentBackground = nil
                 isBold = false
             case 1:
                 isBold = true
             case 22:
                 isBold = false
+            case 38: // Extended foreground color (256-color or 24-bit TrueColor)
+                if i + 2 < codes.count && codes[i + 1] == 5 {
+                    currentForeground = xterm256Color(codes[i + 2])
+                    i += 2
+                } else if i + 4 < codes.count && codes[i + 1] == 2 {
+                    currentForeground = NSColor(
+                        srgbRed: CGFloat(codes[i + 2]) / 255.0,
+                        green: CGFloat(codes[i + 3]) / 255.0,
+                        blue: CGFloat(codes[i + 4]) / 255.0,
+                        alpha: 1.0
+                    )
+                    i += 4
+                }
+            case 48: // Extended background color
+                if i + 2 < codes.count && codes[i + 1] == 5 {
+                    currentBackground = xterm256Color(codes[i + 2])
+                    i += 2
+                } else if i + 4 < codes.count && codes[i + 1] == 2 {
+                    currentBackground = NSColor(
+                        srgbRed: CGFloat(codes[i + 2]) / 255.0,
+                        green: CGFloat(codes[i + 3]) / 255.0,
+                        blue: CGFloat(codes[i + 4]) / 255.0,
+                        alpha: 1.0
+                    )
+                    i += 4
+                }
+            case 49:
+                currentBackground = nil
             case 30: currentForeground = NSColor(srgbRed: 0.45, green: 0.48, blue: 0.55, alpha: 1.0)
             case 31, 91: currentForeground = NSColor(srgbRed: 0.98, green: 0.45, blue: 0.45, alpha: 1.0)
             case 32, 92: currentForeground = NSColor(srgbRed: 0.46, green: 0.87, blue: 0.55, alpha: 1.0)
@@ -713,6 +875,41 @@ final class TerminalNSTextView: NSTextView {
             default:
                 break
             }
+            i += 1
         }
+    }
+
+    private func xterm256Color(_ index: Int) -> NSColor {
+        let clamped = max(0, min(255, index))
+        if clamped < 16 {
+            let ansi: [NSColor] = [
+                NSColor(srgbRed: 0.15, green: 0.16, blue: 0.19, alpha: 1),
+                NSColor(srgbRed: 0.90, green: 0.35, blue: 0.35, alpha: 1),
+                NSColor(srgbRed: 0.35, green: 0.80, blue: 0.45, alpha: 1),
+                NSColor(srgbRed: 0.92, green: 0.76, blue: 0.30, alpha: 1),
+                NSColor(srgbRed: 0.40, green: 0.64, blue: 0.96, alpha: 1),
+                NSColor(srgbRed: 0.76, green: 0.52, blue: 0.95, alpha: 1),
+                NSColor(srgbRed: 0.35, green: 0.80, blue: 0.86, alpha: 1),
+                NSColor(srgbRed: 0.82, green: 0.84, blue: 0.88, alpha: 1),
+                NSColor(srgbRed: 0.50, green: 0.54, blue: 0.60, alpha: 1),
+                NSColor(srgbRed: 0.98, green: 0.45, blue: 0.45, alpha: 1),
+                NSColor(srgbRed: 0.46, green: 0.87, blue: 0.55, alpha: 1),
+                NSColor(srgbRed: 0.98, green: 0.83, blue: 0.42, alpha: 1),
+                NSColor(srgbRed: 0.52, green: 0.72, blue: 0.99, alpha: 1),
+                NSColor(srgbRed: 0.83, green: 0.62, blue: 0.99, alpha: 1),
+                NSColor(srgbRed: 0.44, green: 0.87, blue: 0.92, alpha: 1),
+                NSColor(srgbRed: 0.96, green: 0.97, blue: 0.98, alpha: 1)
+            ]
+            return ansi[clamped]
+        }
+        if clamped < 232 {
+            let v = clamped - 16
+            let r = CGFloat(v / 36) / 5.0
+            let g = CGFloat((v % 36) / 6) / 5.0
+            let b = CGFloat(v % 6) / 5.0
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        }
+        let gray = CGFloat(8 + (clamped - 232) * 10) / 255.0
+        return NSColor(srgbRed: gray, green: gray, blue: gray, alpha: 1)
     }
 }
