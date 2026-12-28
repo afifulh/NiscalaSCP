@@ -165,8 +165,15 @@ struct FilePaneView: View {
                     }
                 }
             }
-            .onTapGesture {
-                onActivate()
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    onActivate()
+                }
+            )
+            .onChange(of: selection) { _, newSelection in
+                if !newSelection.isEmpty {
+                    onActivate()
+                }
             }
             .onDrop(of: [.fileURL, .plainText], isTargeted: $isDropTargeted) { providers in
                 handleDrop(providers)

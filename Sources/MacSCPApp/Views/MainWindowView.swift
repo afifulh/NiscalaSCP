@@ -17,6 +17,9 @@ struct MainWindowView: View {
                             title: "LOCAL",
                             badge: nil,
                             path: $appState.localPath,
+                            canCreateFolder: true,
+                            onNewFolder: { appState.pendingNewFolderPane = .local },
+                            onActivate: { appState.activePane = .local },
                             onSubmit: { appState.navigateLocal(to: $0) },
                             onUp: { appState.navigateLocalUp() },
                             onRefresh: { appState.refreshLocal() }
@@ -74,6 +77,9 @@ struct MainWindowView: View {
                             title: "REMOTE",
                             badge: appState.activeProfile?.protocolType.displayName,
                             path: $appState.remotePath,
+                            canCreateFolder: appState.isConnected && appState.remoteCapabilities.contains(.folders),
+                            onNewFolder: { appState.pendingNewFolderPane = .remote },
+                            onActivate: { appState.activePane = .remote },
                             onSubmit: { path in Task { await appState.navigateRemote(to: path) } },
                             onUp: { Task { await appState.navigateRemoteUp() } },
                             onRefresh: { Task { await appState.refreshRemote() } }

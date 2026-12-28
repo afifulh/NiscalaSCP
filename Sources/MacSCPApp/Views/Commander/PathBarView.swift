@@ -5,6 +5,9 @@ struct PathBarView: View {
     let title: String
     let badge: String?
     @Binding var path: String
+    var canCreateFolder: Bool = true
+    var onNewFolder: (() -> Void)? = nil
+    var onActivate: (() -> Void)? = nil
     let onSubmit: (String) -> Void
     let onUp: () -> Void
     let onRefresh: () -> Void
@@ -30,7 +33,10 @@ struct PathBarView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Button(action: onUp) {
+            Button {
+                onActivate?()
+                onUp()
+            } label: {
                 Image(systemName: "arrow.up")
                     .font(.caption.weight(.semibold))
                     .frame(width: 26, height: 26)
@@ -46,11 +52,33 @@ struct PathBarView: View {
                 .padding(.vertical, 5)
                 .background(MaterialTheme.surfaceContainerHigh, in: RoundedRectangle(cornerRadius: 8))
                 .focused($isEditing)
+                .onChange(of: isEditing) { _, focused in
+                    if focused { onActivate?() }
+                }
                 .onSubmit {
+                    onActivate?()
                     onSubmit(draftPath)
                 }
 
-            Button(action: onRefresh) {
+            if let onNewFolder {
+                Button {
+                    onActivate?()
+                    onNewFolder()
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 26, height: 26)
+                        .background(MaterialTheme.surfaceContainerHigh, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canCreateFolder)
+                .help("New Folder in \(title)")
+            }
+
+            Button {
+                onActivate?()
+                onRefresh()
+            } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.caption.weight(.semibold))
                     .frame(width: 26, height: 26)

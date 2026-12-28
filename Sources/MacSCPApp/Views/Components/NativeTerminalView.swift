@@ -96,6 +96,11 @@ final class TerminalNSTextView: NSTextView {
     private var inEscape = false
     private var inOSC = false
 
+    // Visible blinking terminal cursor
+    private var isTerminalFocused = false
+    private var cursorBlinkOn = true
+    private var blinkTimer: Timer?
+
     override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: container)
         configureAppearance()
@@ -130,6 +135,116 @@ final class TerminalNSTextView: NSTextView {
     }
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok {
+            isTerminalFocused = true
+            cursorBlinkOn = true
+            startBlinkTimer()
+            needsDisplay = true
+        }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok {
+            isTerminalFocused = false
+            stopBlinkTimer()
+            needsDisplay = true
+        }
+        return ok
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            stopBlinkTimer()
+        }
+    }
+
+    private func startBlinkTimer() {
+        stopBlinkTimer()
+        blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.53, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.cursorBlinkOn.toggle()
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    private func stopBlinkTimer() {
+        blinkTimer?.invalidate()
+        blinkTimer = nil
+    }
+
+    private func resetCursorBlink() {
+        cursorBlinkOn = true
+        if isTerminalFocused {
+            startBlinkTimer()
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        drawTerminalCursor()
+    }
+
+    private func drawTerminalCursor() {
+        guard let lm = layoutManager, let tc = textContainer, let storage = textStorage else { return }
+        let origin = textContainerOrigin
+        let charWidth = ("M" as NSString).size(withAttributes: [.font: baseFont]).width
+        let lineHeight = ceil(baseFont.ascender - baseFont.descender + baseFont.leading)
+
+        var cursorRect: NSRect
+        let clampedLoc = max(0, min(cursorLocation, storage.length))
+
+        if storage.length == 0 {
+            cursorRect = NSRect(x: origin.x, y: origin.y, width: charWidth, height: lineHeight)
+        } else if clampedLoc < storage.length {
+            let glyphIndex = lm.glyphIndexForCharacter(at: clampedLoc)
+            var rect = lm.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: tc)
+            if rect.width < 2 { rect.size.width = charWidth }
+            if rect.height < 2 { rect.size.height = lineHeight }
+            cursorRect = rect.offsetBy(dx: origin.x, dy: origin.y)
+        } else {
+            let lastChar = (storage.string as NSString).character(at: storage.length - 1)
+            if lastChar == 0x0A { // trailing newline
+                let extra = lm.extraLineFragmentRect
+                cursorRect = NSRect(
+                    x: origin.x + extra.minX,
+                    y: origin.y + extra.minY,
+                    width: charWidth,
+                    height: extra.height > 2 ? extra.height : lineHeight
+                )
+            } else {
+                let lastGlyph = lm.glyphIndexForCharacter(at: storage.length - 1)
+                let rect = lm.boundingRect(forGlyphRange: NSRange(location: lastGlyph, length: 1), in: tc)
+                cursorRect = NSRect(
+                    x: origin.x + rect.maxX,
+                    y: origin.y + rect.minY,
+                    width: charWidth,
+                    height: rect.height > 2 ? rect.height : lineHeight
+                )
+            }
+        }
+
+        let cursorColor = NSColor(srgbRed: 0.54, green: 0.71, blue: 0.98, alpha: 0.85)
+        if isTerminalFocused {
+            if cursorBlinkOn {
+                cursorColor.setFill()
+                NSBezierPath(roundedRect: cursorRect, xRadius: 1.5, yRadius: 1.5).fill()
+            }
+        } else {
+            cursorColor.withAlphaComponent(0.6).setStroke()
+            let path = NSBezierPath(roundedRect: cursorRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 1.5, yRadius: 1.5)
+            path.lineWidth = 1.0
+            path.stroke()
+        }
+    }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
@@ -198,6 +313,7 @@ final class TerminalNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        resetCursorBlink()
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
         // Control keys (Ctrl+C = 0x03, Ctrl+D = 0x04, Ctrl+Z = 0x1A, Ctrl+L = 0x0C, etc.)
@@ -361,6 +477,7 @@ final class TerminalNSTextView: NSTextView {
 
         storage.endEditing()
         scrollToEndOfDocument(nil)
+        resetCursorBlink()
     }
 
     private func insertOrOverwrite(_ text: String, in storage: NSTextStorage) {
