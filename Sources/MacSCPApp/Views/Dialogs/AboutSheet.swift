@@ -28,7 +28,7 @@ struct AboutSheet: View {
                     .foregroundStyle(MaterialTheme.onPrimaryContainer)
             }
 
-            Text("Terinspirasi dari WinSCP — dibuat gara-gara tidak menemukan software serupa yang pas untuk macOS, lalu dikembangkan dengan tambahan fitur yang menyesuaikan kebutuhan pribadi.")
+            Text("Inspired by WinSCP — built because I couldn't find a similar tool for macOS, with extra features tailored to my personal workflow.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
