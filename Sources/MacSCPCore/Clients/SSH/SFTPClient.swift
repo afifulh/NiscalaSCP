@@ -166,19 +166,18 @@ public actor SFTPClient: RemoteFileSystem {
             let chunk = try localHandle.read(upToCount: chunkSize) ?? Data()
             if chunk.isEmpty { break }
 
-            try chunk.withUnsafeBytes { rawBuf in
-                guard let base = rawBuf.bindMemory(to: CChar.self).baseAddress else { return }
-                var offset = 0
-                while offset < chunk.count {
-                    let written = macscp_sftp_write(remoteHandle, base.advanced(by: offset), chunk.count - offset)
-                    if written < 0 {
-                        throw MacSCPError.operationFailed(
-                            operation: "Upload",
-                            message: sftpErrorMessage(handle, fallback: "Write error during upload")
-                        )
-                    }
-                    offset += Int(written)
+            let bytes = [CChar](chunk.map { CChar(bitPattern: $0) })
+            var offset = 0
+            while offset < bytes.count {
+                var slice = Array(bytes[offset..<bytes.count])
+                let written = macscp_sftp_write(remoteHandle, &slice, slice.count)
+                if written < 0 {
+                    throw MacSCPError.operationFailed(
+                        operation: "Upload",
+                        message: sftpErrorMessage(handle, fallback: "Write error during upload")
+                    )
                 }
+                offset += Int(written)
             }
             sent += Int64(chunk.count)
             let elapsed = max(0.05, Date().timeIntervalSince(startTime))

@@ -92,19 +92,18 @@ public actor SCPClient: RemoteFileSystem {
             let chunk = try localHandle.read(upToCount: chunkSize) ?? Data()
             if chunk.isEmpty { break }
 
-            try chunk.withUnsafeBytes { rawBuf in
-                guard let base = rawBuf.bindMemory(to: CChar.self).baseAddress else { return }
-                var offset = 0
-                while offset < chunk.count {
-                    let written = macscp_ssh_channel_write(channel, base.advanced(by: offset), chunk.count - offset)
-                    if written < 0 {
-                        throw MacSCPError.operationFailed(
-                            operation: "SCP Upload",
-                            message: ssh.lastErrorMessage() ?? "SCP write error"
-                        )
-                    }
-                    offset += Int(written)
+            let bytes = [CChar](chunk.map { CChar(bitPattern: $0) })
+            var offset = 0
+            while offset < bytes.count {
+                var slice = Array(bytes[offset..<bytes.count])
+                let written = macscp_ssh_channel_write(channel, &slice, slice.count)
+                if written < 0 {
+                    throw MacSCPError.operationFailed(
+                        operation: "SCP Upload",
+                        message: ssh.lastErrorMessage() ?? "SCP write error"
+                    )
                 }
+                offset += Int(written)
             }
             sent += Int64(chunk.count)
             onProgress(TransferProgress(bytesTransferred: sent, totalBytes: totalBytes))

@@ -316,7 +316,7 @@ public enum PasswordManagerResolver {
             return []
         }
         return arr.compactMap { item in
-            guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
+            guard (item["id"] as? String) != nil, let title = item["title"] as? String else { return nil }
             let vault = (item["vault"] as? [String: Any])?["name"] as? String ?? "Private"
             let ref = "op://\(vault)/\(title)/password"
             return PasswordManagerItemSummary(id: ref, name: title, username: "", subtitle: vault)
