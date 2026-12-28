@@ -51,6 +51,9 @@ struct MainWindowView: View {
                             onOpenDirectory: { appState.navigateLocal(to: $0.path) },
                             onTransferSelected: { appState.uploadLocalEntries($0) },
                             onOpenFile: { appState.openLocalFile($0) },
+                            onQuickLook: { _ in appState.quickLookSelectedLocalFile() },
+                            onCompare: appState.isConnected ? { appState.compareLocalWithMatchingRemote($0) } : nil,
+                            onCopyPath: { appState.copyPathToClipboard($0.path) },
                             onNewFolder: { appState.pendingNewFolderPane = .local },
                             onRename: { appState.pendingRenameItem = (.local, $0) },
                             onChmod: { appState.pendingChmodItem = (.local, $0) },
@@ -332,6 +335,13 @@ struct MainWindowView: View {
         .sheet(item: $appState.pendingVaultUnlockPrompt) { prompt in
             VaultUnlockSheet(appState: appState, prompt: prompt)
         }
+        .sheet(item: $appState.pendingFileDiff) { diffItem in
+            FileDiffSheet(
+                item: diffItem,
+                onUploadLocal: { appState.uploadLocalEntries([diffItem.localEntry]) },
+                onDownloadRemote: { appState.downloadRemoteEntries([diffItem.remoteEntry]) }
+            )
+        }
         .sheet(isPresented: Binding(
             get: { appState.pendingNewFolderPane != nil },
             set: { if !$0 { appState.pendingNewFolderPane = nil } }
@@ -409,12 +419,21 @@ struct MainWindowView: View {
         } message: {
             Text(appState.errorMessage ?? "")
         }
+        .alert("NiscalaSCP", isPresented: Binding(
+            get: { appState.infoBannerMessage != nil },
+            set: { if !$0 { appState.infoBannerMessage = nil } }
+        )) {
+            Button("OK") { appState.infoBannerMessage = nil }
+        } message: {
+            Text(appState.infoBannerMessage ?? "")
+        }
         .frame(minWidth: 1020, minHeight: 640)
         .onAppear {
             appState.appearanceMode.applyToApplication()
             if !appState.terminal.isRunning {
                 appState.terminal.startLocalShell(directory: appState.localPath)
             }
+            appState.restorePreviousSessionIfNeeded()
             appState.checkForUpdatesOnLaunch()
         }
     }
@@ -492,12 +511,22 @@ struct MainWindowView: View {
             isActive: appState.activePane == .remote,
             supportsChmod: appState.remoteCapabilities.contains(.chmod),
             supportsChown: appState.remoteCapabilities.contains(.chown),
+            supportsSSHCommands: appState.activeProfile?.protocolType == .sftp || appState.activeProfile?.protocolType == .scp,
+            supportsS3Presign: appState.activeProfile?.protocolType == .s3,
             onActivate: { appState.activePane = .remote },
             onOpenDirectory: { entry in
                 Task { await appState.navigateRemote(to: entry.path) }
             },
             onTransferSelected: { appState.downloadRemoteEntries($0) },
             onOpenFile: { appState.editRemoteFile($0) },
+            onQuickLook: { appState.quickLookRemoteFile($0) },
+            onCompare: { appState.compareRemoteWithMatchingLocal($0) },
+            onCopyPath: { appState.copyPathToClipboard($0.path) },
+            onCopySCPCommand: { appState.copySCPCommand(for: $0) },
+            onCalculateSize: { appState.calculateRemoteFolderSize($0) },
+            onCompress: { appState.compressRemoteEntries($0, format: $1) },
+            onExtract: { appState.extractRemoteArchive($0) },
+            onCopyPresignedURL: { appState.copyS3PresignedURL(for: $0, expiresInSeconds: $1) },
             onNewFolder: { appState.pendingNewFolderPane = .remote },
             onRename: { appState.pendingRenameItem = (.remote, $0) },
             onChmod: { appState.pendingChmodItem = (.remote, $0) },

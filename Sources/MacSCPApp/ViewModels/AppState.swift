@@ -48,12 +48,38 @@ private struct QueuedTransferContext {
     let client: any RemoteFileSystem
 }
 
+public struct TerminalSnippet: Identifiable, Codable, Hashable, Sendable {
+    public let id: UUID
+    public var title: String
+    public var command: String
+
+    public init(id: UUID = UUID(), title: String, command: String) {
+        self.id = id
+        self.title = title
+        self.command = command
+    }
+
+    public static let defaults: [TerminalSnippet] = [
+        TerminalSnippet(title: "Disk Usage", command: "df -h"),
+        TerminalSnippet(title: "Memory Usage", command: "free -h || vm_stat"),
+        TerminalSnippet(title: "Docker Containers", command: "docker ps"),
+        TerminalSnippet(title: "Listening Ports", command: "ss -tulpn || lsof -iTCP -sTCP:LISTEN -nP"),
+        TerminalSnippet(title: "Failed Services", command: "systemctl --failed"),
+        TerminalSnippet(title: "Recent Logs", command: "journalctl -n 50 --no-pager")
+    ]
+}
+
 @MainActor
 @Observable
 public final class AppState {
     private static let appearanceKey = "niscalascp.appearanceMode"
     private static let concurrencyKey = "niscalascp.maxConcurrency"
     private static let bandwidthKey = "niscalascp.bandwidthLimitKBps"
+    private static let terminalFontSizeKey = "niscalascp.terminalFontSize"
+    private static let terminalSnippetsKey = "niscalascp.terminalSnippets"
+    private static let restoreSessionKey = "niscalascp.restoreLastSession"
+    private static let lastLocalPathKey = "niscalascp.lastLocalPath"
+    private static let lastOpenProfileIDsKey = "niscalascp.lastOpenProfileIDs"
 
     // Appearance
     public var appearanceMode: AppearanceMode {
@@ -78,6 +104,26 @@ public final class AppState {
             UserDefaults.standard.set(bandwidthLimitKBps, forKey: Self.bandwidthKey)
         }
     }
+
+    // Terminal Font Size, Snippets & Session Restore
+    public var terminalFontSize: CGFloat {
+        didSet {
+            UserDefaults.standard.set(Double(terminalFontSize), forKey: Self.terminalFontSizeKey)
+        }
+    }
+    public var terminalSnippets: [TerminalSnippet] {
+        didSet {
+            if let data = try? JSONEncoder().encode(terminalSnippets) {
+                UserDefaults.standard.set(data, forKey: Self.terminalSnippetsKey)
+            }
+        }
+    }
+    public var restoreLastSession: Bool {
+        didSet {
+            UserDefaults.standard.set(restoreLastSession, forKey: Self.restoreSessionKey)
+        }
+    }
+    private var hasRestoredSession = false
 
     // Saved Profiles
     public var profiles: [ConnectionProfile] = []
@@ -135,6 +181,8 @@ public final class AppState {
     public var pendingHostKeyPrompt: PendingHostKeyPrompt?
     public var pendingConflictPrompt: PendingConflictPrompt?
     public var pendingVaultUnlockPrompt: PendingVaultUnlockPrompt?
+    public var pendingFileDiff: PendingFileDiff?
+    public var infoBannerMessage: String?
 
     // In-memory-only password manager unlock sessions (never written to disk)
     private var bitwardenSessionToken: String?
@@ -167,8 +215,79 @@ public final class AppState {
         self.maxConcurrentTransfers = savedConcurrency > 0 ? min(4, savedConcurrency) : 2
         self.bandwidthLimitKBps = UserDefaults.standard.integer(forKey: Self.bandwidthKey)
 
+        let savedFontSize = UserDefaults.standard.double(forKey: Self.terminalFontSizeKey)
+        self.terminalFontSize = savedFontSize >= 9 ? CGFloat(min(24, savedFontSize)) : 12.5
+
+        if let snippetData = UserDefaults.standard.data(forKey: Self.terminalSnippetsKey),
+           let decoded = try? JSONDecoder().decode([TerminalSnippet].self, from: snippetData), !decoded.isEmpty {
+            self.terminalSnippets = decoded
+        } else {
+            self.terminalSnippets = TerminalSnippet.defaults
+        }
+
+        if UserDefaults.standard.object(forKey: Self.restoreSessionKey) == nil {
+            self.restoreLastSession = true
+        } else {
+            self.restoreLastSession = UserDefaults.standard.bool(forKey: Self.restoreSessionKey)
+        }
+
+        if self.restoreLastSession,
+           let savedLocal = UserDefaults.standard.string(forKey: Self.lastLocalPathKey),
+           FileManager.default.fileExists(atPath: savedLocal) {
+            self.localPath = savedLocal
+        }
+
         loadSavedProfiles()
         refreshLocal()
+    }
+
+    public func zoomInTerminal() {
+        terminalFontSize = min(24, terminalFontSize + 1)
+    }
+
+    public func zoomOutTerminal() {
+        terminalFontSize = max(9, terminalFontSize - 1)
+    }
+
+    public func resetTerminalZoom() {
+        terminalFontSize = 12.5
+    }
+
+    public func addTerminalSnippet(title: String, command: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let c = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !c.isEmpty else { return }
+        terminalSnippets.append(TerminalSnippet(title: t, command: c))
+    }
+
+    public func removeTerminalSnippet(id: UUID) {
+        terminalSnippets.removeAll { $0.id == id }
+    }
+
+    public func saveSessionStateForRestore() {
+        UserDefaults.standard.set(localPath, forKey: Self.lastLocalPathKey)
+        let openIDs = tabs.compactMap { $0.isConnected ? $0.profile?.id.uuidString : nil }
+        UserDefaults.standard.set(openIDs, forKey: Self.lastOpenProfileIDsKey)
+    }
+
+    public func restorePreviousSessionIfNeeded() {
+        guard restoreLastSession, !hasRestoredSession else { return }
+        hasRestoredSession = true
+        guard let savedIDs = UserDefaults.standard.stringArray(forKey: Self.lastOpenProfileIDsKey), !savedIDs.isEmpty else {
+            return
+        }
+        let matchingProfiles = savedIDs.compactMap { raw in
+            UUID(uuidString: raw).flatMap { id in profiles.first(where: { $0.id == id }) }
+        }
+        guard !matchingProfiles.isEmpty else { return }
+        Task {
+            for (idx, profile) in matchingProfiles.enumerated() {
+                let sec = (profile.passwordSource == nil || profile.passwordSource?.provider == .localVault)
+                    ? loadSecret(for: profile.id)
+                    : ""
+                await connect(profile: profile, secret: sec, inNewTab: idx > 0)
+            }
+        }
     }
 
     // MARK: - Active Tab Facade
@@ -712,6 +831,7 @@ public final class AppState {
     }
 
     public func terminateAllSessionsSync() {
+        saveSessionStateForRestore()
         bitwardenSessionToken = nil
         keepassMasterPasswords.removeAll()
         tftpServer.stop()
@@ -836,14 +956,216 @@ public final class AppState {
         navigateLocal(to: parent)
     }
 
+    public func quickLookSelectedFile() {
+        if activePane == .remote, let first = selectedRemoteEntries.first, !first.isDirectory {
+            quickLookRemoteFile(first)
+            return
+        }
+        quickLookSelectedLocalFile()
+    }
+
     public func quickLookSelectedLocalFile() {
         guard let first = selectedLocalEntries.first else { return }
+        launchQuickLook(path: first.path)
+    }
+
+    public func quickLookRemoteFile(_ entry: FileEntry) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected, !entry.isDirectory else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let previewDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("NiscalaSCP-QuickLook", isDirectory: true)
+                try FileManager.default.createDirectory(at: previewDir, withIntermediateDirectories: true)
+                let localTemp = previewDir.appendingPathComponent(entry.name)
+                self.log("Downloading '\(entry.name)' for Quick Look...")
+                try await client.download(remotePath: entry.path, localURL: localTemp) { _ in }
+                self.launchQuickLook(path: localTemp.path)
+            } catch {
+                self.errorMessage = "Quick Look failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func launchQuickLook(path: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/qlmanage")
-        proc.arguments = ["-p", first.path]
+        proc.arguments = ["-p", path]
         proc.standardOutput = Pipe()
         proc.standardError = Pipe()
         try? proc.run()
+    }
+
+    // MARK: - Side-by-Side Diff (Local vs Remote)
+
+    public func compareSelectedFiles() {
+        guard let local = selectedLocalEntries.first(where: { !$0.isDirectory }),
+              let remote = selectedRemoteEntries.first(where: { !$0.isDirectory }) else {
+            errorMessage = "Select one file in Local and one file in Remote to compare."
+            return
+        }
+        compareFiles(localEntry: local, remoteEntry: remote)
+    }
+
+    public func compareRemoteWithMatchingLocal(_ remoteEntry: FileEntry) {
+        if let local = selectedLocalEntries.first(where: { !$0.isDirectory })
+            ?? localEntries.first(where: { !$0.isDirectory && $0.name == remoteEntry.name }) {
+            compareFiles(localEntry: local, remoteEntry: remoteEntry)
+        } else {
+            errorMessage = "No matching '\(remoteEntry.name)' found in Local pane. Select a local file to compare."
+        }
+    }
+
+    public func compareLocalWithMatchingRemote(_ localEntry: FileEntry) {
+        if let remote = selectedRemoteEntries.first(where: { !$0.isDirectory })
+            ?? remoteEntries.first(where: { !$0.isDirectory && $0.name == localEntry.name }) {
+            compareFiles(localEntry: localEntry, remoteEntry: remote)
+        } else {
+            errorMessage = "No matching '\(localEntry.name)' found in Remote pane. Select a remote file to compare."
+        }
+    }
+
+    public func compareFiles(localEntry: FileEntry, remoteEntry: FileEntry) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let localText = try String(contentsOfFile: localEntry.path, encoding: .utf8)
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("NiscalaSCP-Diff-\(UUID().uuidString)-\(remoteEntry.name)")
+                defer { try? FileManager.default.removeItem(at: tempURL) }
+                try await client.download(remotePath: remoteEntry.path, localURL: tempURL) { _ in }
+                let remoteText = try String(contentsOf: tempURL, encoding: .utf8)
+                let diff = LineDiffEngine.diff(left: localText, right: remoteText)
+                self.pendingFileDiff = PendingFileDiff(localEntry: localEntry, remoteEntry: remoteEntry, diff: diff)
+            } catch {
+                self.errorMessage = "Compare failed (text/UTF-8 files only): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - Remote Archive, Folder Size, Clipboard & S3 Pre-signed URLs
+
+    public func compressRemoteEntries(_ entries: [FileEntry], format: String) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected, !entries.isEmpty else { return }
+        let parentDir = tab.remotePath
+        let baseName = entries.count == 1 ? entries[0].name : "archive"
+        let archiveName = format == "zip" ? "\(baseName).zip" : "\(baseName).tar.gz"
+        let quotedParent = PathUtilities.posixShellQuote(parentDir)
+        let quotedArchive = PathUtilities.posixShellQuote(archiveName)
+        let quotedNames = entries.map { PathUtilities.posixShellQuote($0.name) }.joined(separator: " ")
+
+        let cmd = format == "zip"
+            ? "cd \(quotedParent) && zip -r \(quotedArchive) \(quotedNames)"
+            : "cd \(quotedParent) && tar -czf \(quotedArchive) \(quotedNames)"
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                self.log("Compressing \(entries.count) item(s) to \(archiveName)...")
+                _ = try await client.executeShellCommand(cmd)
+                self.log("Created archive \(archiveName)")
+                await self.refreshRemote()
+            } catch {
+                self.errorMessage = "Compress failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func extractRemoteArchive(_ entry: FileEntry) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected, !entry.isDirectory else { return }
+        let parentDir = tab.remotePath
+        let quotedParent = PathUtilities.posixShellQuote(parentDir)
+        let quotedFile = PathUtilities.posixShellQuote(entry.name)
+        let lower = entry.name.lowercased()
+
+        let cmd: String
+        if lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tgz") {
+            cmd = "cd \(quotedParent) && tar -xzf \(quotedFile)"
+        } else if lower.hasSuffix(".tar.bz2") {
+            cmd = "cd \(quotedParent) && tar -xjf \(quotedFile)"
+        } else if lower.hasSuffix(".tar.xz") {
+            cmd = "cd \(quotedParent) && tar -xJf \(quotedFile)"
+        } else if lower.hasSuffix(".tar") {
+            cmd = "cd \(quotedParent) && tar -xf \(quotedFile)"
+        } else if lower.hasSuffix(".zip") {
+            cmd = "cd \(quotedParent) && unzip -o \(quotedFile)"
+        } else {
+            errorMessage = "Unsupported archive format: \(entry.name)"
+            return
+        }
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                self.log("Extracting \(entry.name)...")
+                _ = try await client.executeShellCommand(cmd)
+                self.log("Extracted \(entry.name)")
+                await self.refreshRemote()
+            } catch {
+                self.errorMessage = "Extract failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func calculateRemoteFolderSize(_ entry: FileEntry) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected else { return }
+        let quoted = PathUtilities.posixShellQuote(entry.path)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let output = try await client.executeShellCommand("du -sh \(quoted)")
+                let sizeToken = output.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? output.trimmingCharacters(in: .whitespacesAndNewlines)
+                let msg = "Size of '\(entry.name)': \(sizeToken)"
+                self.infoBannerMessage = msg
+                self.log(msg)
+            } catch {
+                self.errorMessage = "Calculate size failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func copyPathToClipboard(_ path: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(path, forType: .string)
+        log("Copied path: \(path)")
+    }
+
+    public func copySCPCommand(for entry: FileEntry) {
+        guard let profile = activeProfile else { return }
+        let userPart = profile.username.isEmpty ? "" : "\(profile.username)@"
+        let portFlag = profile.port != 22 ? "-P \(profile.port) " : ""
+        let recFlag = entry.isDirectory ? "-r " : ""
+        let quotedPath = PathUtilities.posixShellQuote(entry.path)
+        let cmd = "scp \(portFlag)\(recFlag)\(userPart)\(profile.host):\(quotedPath) ."
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(cmd, forType: .string)
+        log("Copied SCP command: \(cmd)")
+    }
+
+    public func copyS3PresignedURL(for entry: FileEntry, expiresInSeconds: Int) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected, !entry.isDirectory else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let url = try await client.generatePresignedURL(remotePath: entry.path, expiresInSeconds: expiresInSeconds) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    let hrs = expiresInSeconds / 3600
+                    let msg = "Copied S3 Pre-signed URL for '\(entry.name)' (valid \(hrs)h)"
+                    self.infoBannerMessage = msg
+                    self.log(msg)
+                }
+            } catch {
+                self.errorMessage = "Pre-signed URL failed: \(error.localizedDescription)"
+            }
+        }
     }
 
     public func copyFinderURLsToLocal(_ urls: [URL]) {

@@ -19,10 +19,20 @@ struct FilePaneView: View {
     let isActive: Bool
     let supportsChmod: Bool
     let supportsChown: Bool
+    var supportsSSHCommands: Bool = false
+    var supportsS3Presign: Bool = false
     let onActivate: () -> Void
     let onOpenDirectory: (FileEntry) -> Void
     let onTransferSelected: ([FileEntry]) -> Void
     let onOpenFile: ((FileEntry) -> Void)?
+    var onQuickLook: ((FileEntry) -> Void)? = nil
+    var onCompare: ((FileEntry) -> Void)? = nil
+    var onCopyPath: ((FileEntry) -> Void)? = nil
+    var onCopySCPCommand: ((FileEntry) -> Void)? = nil
+    var onCalculateSize: ((FileEntry) -> Void)? = nil
+    var onCompress: (([FileEntry], String) -> Void)? = nil
+    var onExtract: ((FileEntry) -> Void)? = nil
+    var onCopyPresignedURL: ((FileEntry, Int) -> Void)? = nil
     let onNewFolder: () -> Void
     let onRename: (FileEntry) -> Void
     let onChmod: (FileEntry) -> Void
@@ -136,13 +146,55 @@ struct FilePaneView: View {
             .contextMenu(forSelectionType: String.self) { selectedIDs in
                 let targets = entries.filter { selectedIDs.contains($0.id) }
                 if !targets.isEmpty {
-                    if targets.count == 1, let first = targets.first, !first.isDirectory, let onOpenFile {
-                        Button(pane == .remote ? "Edit / Preview (Auto-Upload)" : "Open / Edit") {
-                            onOpenFile(first)
+                    if targets.count == 1, let first = targets.first, !first.isDirectory {
+                        if let onOpenFile {
+                            Button(pane == .remote ? "Edit / Preview (Auto-Upload)" : "Open / Edit") {
+                                onOpenFile(first)
+                            }
+                        }
+                        if let onQuickLook {
+                            Button("Quick Look (⌘Y)") {
+                                onQuickLook(first)
+                            }
+                        }
+                        if let onCompare {
+                            Button(pane == .remote ? "Compare with Local…" : "Compare with Remote…") {
+                                onCompare(first)
+                            }
                         }
                     }
                     Button(pane == .local ? "Upload to Remote" : "Download to Local") {
                         onTransferSelected(targets)
+                    }
+                    Divider()
+                    if let first = targets.first {
+                        if let onCopyPath {
+                            Button("Copy Full Path") { onCopyPath(first) }
+                        }
+                        if pane == .remote, supportsSSHCommands, let onCopySCPCommand {
+                            Button("Copy scp Command") { onCopySCPCommand(first) }
+                        }
+                        if pane == .remote, supportsS3Presign, !first.isDirectory, let onCopyPresignedURL {
+                            Menu("Copy S3 Pre-signed URL") {
+                                Button("Valid 1 Hour") { onCopyPresignedURL(first, 3600) }
+                                Button("Valid 24 Hours") { onCopyPresignedURL(first, 86400) }
+                                Button("Valid 7 Days") { onCopyPresignedURL(first, 604800) }
+                            }
+                        }
+                    }
+                    if pane == .remote, supportsSSHCommands {
+                        if targets.count == 1, let first = targets.first, first.isDirectory, let onCalculateSize {
+                            Button("Calculate Folder Size (du -sh)") { onCalculateSize(first) }
+                        }
+                        if let onCompress {
+                            Menu("Compress Remote") {
+                                Button("Compress as .tar.gz") { onCompress(targets, "tar.gz") }
+                                Button("Compress as .zip") { onCompress(targets, "zip") }
+                            }
+                        }
+                        if targets.count == 1, let first = targets.first, !first.isDirectory, isArchiveFile(first.name), let onExtract {
+                            Button("Extract Archive Here") { onExtract(first) }
+                        }
                     }
                     Divider()
                     if targets.count == 1, let first = targets.first {
@@ -251,6 +303,13 @@ struct FilePaneView: View {
             return prefix + paths.joined(separator: "\n")
         }
         return prefix + entry.path
+    }
+
+    private func isArchiveFile(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tgz")
+            || lower.hasSuffix(".tar.bz2") || lower.hasSuffix(".tar.xz")
+            || lower.hasSuffix(".tar") || lower.hasSuffix(".zip")
     }
 
     private func handleDrop(_ providers: [NSItemProvider], targetFolder: String?) -> Bool {

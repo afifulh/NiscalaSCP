@@ -617,6 +617,43 @@ record(runTest("PasswordManagerResolver Bitwarden & 1Password JSON item parsing"
     try assertEqual(opItems[0].subtitle, "Engineering")
 })
 
+record(runTest("SSHTunnelRule & ConnectionProfile jumpHost Codable round-trip") {
+    let localRule = SSHTunnelRule(direction: .local, localPort: 5432, remoteHost: "127.0.0.1", remotePort: 5432)
+    let remoteRule = SSHTunnelRule(direction: .remote, localPort: 3000, remoteHost: "127.0.0.1", remotePort: 8080)
+    try assertEqual(localRule.sshFlagArguments, ["-L", "127.0.0.1:5432:127.0.0.1:5432"])
+    try assertEqual(remoteRule.sshFlagArguments, ["-R", "8080:127.0.0.1:3000"])
+
+    let p = ConnectionProfile(name: "Private DB", protocolType: .sftp, host: "10.0.5.12", jumpHost: "ops@bastion.example.com", sshTunnels: [localRule, remoteRule])
+    let data = try JSONEncoder().encode(p)
+    let decoded = try JSONDecoder().decode(ConnectionProfile.self, from: data)
+    try assertEqual(decoded.jumpHost, "ops@bastion.example.com")
+    try assertEqual(decoded.sshTunnels.count, 2)
+})
+
+record(runTest("AWSSigV4Signer presignGET generates valid query-signed URL") {
+    let signer = AWSSigV4Signer(accessKeyId: "AKIAEXAMPLE", secretAccessKey: "SECRETEXAMPLE", region: "ap-southeast-1")
+    let objURL = URL(string: "https://s3.ap-southeast-1.amazonaws.com/my-bucket/backups/db.sql.gz")!
+    let presigned = signer.presignGET(url: objURL, expiresInSeconds: 3600)
+    try assertTrue(presigned != nil)
+    let s = presigned!.absoluteString
+    try assertTrue(s.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"))
+    try assertTrue(s.contains("X-Amz-Expires=3600"))
+    try assertTrue(s.contains("X-Amz-Signature="))
+})
+
+record(runTest("LineDiffEngine computes added, removed & modified rows") {
+    let left = "line1\noldLine\nline3"
+    let right = "line1\nnewLine\nline3\nline4"
+    let diff = LineDiffEngine.diff(left: left, right: right)
+    try assertTrue(!diff.isIdentical)
+    try assertEqual(diff.modifiedCount, 1)
+    try assertEqual(diff.addedCount, 1)
+    try assertEqual(diff.removedCount, 0)
+
+    let same = LineDiffEngine.diff(left: left, right: left)
+    try assertTrue(same.isIdentical)
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

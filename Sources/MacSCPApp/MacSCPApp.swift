@@ -130,11 +130,16 @@ struct NiscalaSCPApplication: App {
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(appState.activeSelectedEntries.count != 1)
 
-                Button("Quick Look Local File") {
-                    appState.quickLookSelectedLocalFile()
+                Button("Quick Look Selected File") {
+                    appState.quickLookSelectedFile()
                 }
                 .keyboardShortcut("y", modifiers: .command)
-                .disabled(appState.selectedLocalEntries.isEmpty)
+                .disabled(appState.activeSelectedEntries.isEmpty)
+
+                Button("Compare Selected Files (Local vs Remote)") {
+                    appState.compareSelectedFiles()
+                }
+                .disabled(!appState.isConnected || appState.selectedLocalEntries.isEmpty || appState.selectedRemoteEntries.isEmpty)
 
                 Divider()
 
@@ -214,6 +219,27 @@ struct NiscalaSCPApplication: App {
                     Task { await appState.refreshRemote() }
                 }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("Terminal Font Larger") {
+                    appState.zoomInTerminal()
+                }
+                .keyboardShortcut("+", modifiers: .command)
+
+                Button("Terminal Font Smaller") {
+                    appState.zoomOutTerminal()
+                }
+                .keyboardShortcut("-", modifiers: .command)
+
+                Button("Reset Terminal Font Size") {
+                    appState.resetTerminalZoom()
+                }
+                .keyboardShortcut("0", modifiers: .command)
+
+                Divider()
+
+                Toggle("Restore Last Session on Launch", isOn: $appState.restoreLastSession)
             }
 
             CommandMenu("Appearance") {

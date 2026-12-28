@@ -75,10 +75,20 @@ public protocol RemoteFileSystem: Actor {
     func rename(from sourcePath: String, to destinationPath: String) async throws
     func changePermissions(path: String, mode: UInt16) async throws
     func changeOwnership(path: String, owner: String?, group: String?) async throws
+    func executeShellCommand(_ command: String) async throws -> String
+    func generatePresignedURL(remotePath: String, expiresInSeconds: Int) async throws -> URL?
 }
 
 public extension RemoteFileSystem {
     func sendKeepAlive() async -> Bool { true }
+
+    func executeShellCommand(_ command: String) async throws -> String {
+        throw MacSCPError.unsupportedOperation("Shell execution is only supported over SFTP/SCP.")
+    }
+
+    func generatePresignedURL(remotePath: String, expiresInSeconds: Int) async throws -> URL? {
+        nil
+    }
 
     func upload(
         localURL: URL,

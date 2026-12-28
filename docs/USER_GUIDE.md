@@ -38,7 +38,11 @@ NiscalaSCP is a native macOS dual-pane file transfer client and SSH terminal ins
 - **Conflict Resolution**: When a destination file already exists, choose **Overwrite**, **Skip**, **Keep Both (Auto-Rename)**, or **Overwrite if Newer** (with *Apply to all* support).
 - **Transfer Queue**: View live speed (`MB/s`), `ETA`, **Pause/Resume** (byte-offset resume on SFTP & FTP), adjust parallel concurrency (`1x–4x`), or set a bandwidth cap (`512 KB/s` – `10 MB/s`).
 - **Directory Synchronize (`⇧⌘S`)**: Preview 1-way or bidirectional diffs before executing.
-- **Keep Remote Up to Date (`⌥⌘U`)**: Automatically uploads local file changes in real time.
+- **Quick Look (`⌘Y`)**: Preview selected **Local or Remote** files (images, PDFs, JSON, YAML, code, logs) instantly.
+- **Side-by-Side Diff**: Right-click any file → **Compare with Local / Remote…** (or select one file in each pane → **File Actions → Compare Selected Files**) to inspect line-by-line differences before uploading or downloading.
+- **Remote Archive & Clipboard Tools**: Right-click Remote items to **Compress as `.tar.gz`/`.zip`**, **Extract Archive Here**, **Calculate Folder Size (`du -sh`)**, **Copy Full Path**, **Copy `scp` Command**, or (on S3/R2) **Copy S3 Pre-signed URL** (1h / 24h / 7d).
+- **SSH Jump Host (`ProxyJump`) & Port Forwarding (`-L`/`-R`)**: Configure a Bastion/Jump Host and local/remote port tunnels per SSH profile in **Saved Sessions**.
+- **Terminal Snippets, Zoom & Session Restore**: Run saved command snippets with 1 click, zoom terminal font (`⌘+`/`⌘-`/`⌘0`), and automatically restore your last open tabs on launch (**View → Restore Last Session on Launch**).
 
 ## 5. Always-Dark Embedded Terminal
 

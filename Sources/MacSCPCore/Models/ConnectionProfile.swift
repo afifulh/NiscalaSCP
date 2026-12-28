@@ -22,6 +22,66 @@ public enum FTPTLSMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum TunnelDirection: String, Codable, CaseIterable, Identifiable, Sendable {
+    case local  // -L localPort:remoteHost:remotePort
+    case remote // -R remotePort:remoteHost:localPort
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .local: return "Local (-L)"
+        case .remote: return "Remote (-R)"
+        }
+    }
+}
+
+public struct SSHTunnelRule: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var direction: TunnelDirection
+    public var localPort: Int
+    public var remoteHost: String
+    public var remotePort: Int
+    public var enabled: Bool
+
+    public init(
+        id: UUID = UUID(),
+        name: String = "",
+        direction: TunnelDirection = .local,
+        localPort: Int = 5432,
+        remoteHost: String = "127.0.0.1",
+        remotePort: Int = 5432,
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.direction = direction
+        self.localPort = localPort
+        self.remoteHost = remoteHost
+        self.remotePort = remotePort
+        self.enabled = enabled
+    }
+
+    public var sshFlagArguments: [String] {
+        switch direction {
+        case .local:
+            return ["-L", "127.0.0.1:\(localPort):\(remoteHost):\(remotePort)"]
+        case .remote:
+            return ["-R", "\(remotePort):\(remoteHost):\(localPort)"]
+        }
+    }
+
+    public var summary: String {
+        switch direction {
+        case .local:
+            return "L :\(localPort) → \(remoteHost):\(remotePort)"
+        case .remote:
+            return "R :\(remotePort) → \(remoteHost):\(localPort)"
+        }
+    }
+}
+
 public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String
@@ -38,6 +98,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var allowInsecureCerts: Bool
     public var favoriteRemotePaths: [String]
     public var passwordSource: PasswordManagerReference?
+    public var jumpHost: String
+    public var sshTunnels: [SSHTunnelRule]
 
     public init(
         id: UUID = UUID(),
@@ -54,7 +116,9 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         useHTTPS: Bool = true,
         allowInsecureCerts: Bool = false,
         favoriteRemotePaths: [String] = [],
-        passwordSource: PasswordManagerReference? = nil
+        passwordSource: PasswordManagerReference? = nil,
+        jumpHost: String = "",
+        sshTunnels: [SSHTunnelRule] = []
     ) {
         self.id = id
         self.name = name
@@ -71,12 +135,14 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.allowInsecureCerts = allowInsecureCerts
         self.favoriteRemotePaths = favoriteRemotePaths
         self.passwordSource = passwordSource
+        self.jumpHost = jumpHost
+        self.sshTunnels = sshTunnels
     }
 
     // Backward-compatible decoder so existing profiles.json without newer fields still load cleanly
     private enum CodingKeys: String, CodingKey {
         case id, name, group, protocolType, host, port, username, authMethod
-        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource
+        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource, jumpHost, sshTunnels
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,6 +162,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.allowInsecureCerts = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureCerts) ?? false
         self.favoriteRemotePaths = try c.decodeIfPresent([String].self, forKey: .favoriteRemotePaths) ?? []
         self.passwordSource = try c.decodeIfPresent(PasswordManagerReference.self, forKey: .passwordSource)
+        self.jumpHost = try c.decodeIfPresent(String.self, forKey: .jumpHost) ?? ""
+        self.sshTunnels = try c.decodeIfPresent([SSHTunnelRule].self, forKey: .sshTunnels) ?? []
     }
 
     public var normalizedGroup: String {

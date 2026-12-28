@@ -73,6 +73,13 @@ public final class EmbeddedTerminalSession: Identifiable {
         if profile.port != 22 {
             args += ["-p", "\(profile.port)"]
         }
+        let jump = profile.jumpHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !jump.isEmpty {
+            args += ["-J", jump]
+        }
+        for tunnel in profile.sshTunnels where tunnel.enabled {
+            args += tunnel.sshFlagArguments
+        }
         if case .privateKey(let keyPath) = profile.authMethod, !keyPath.isEmpty {
             args += ["-i", NSString(string: keyPath).expandingTildeInPath]
         } else if case .password = profile.authMethod {

@@ -5,6 +5,7 @@ import SwiftUI
 struct NativeTerminalView: NSViewRepresentable {
     let session: EmbeddedTerminalSession
     let sessionVersion: Int
+    var fontSize: CGFloat = 12.5
 
     func makeCoordinator() -> Coordinator {
         Coordinator(session: session)
@@ -32,11 +33,15 @@ struct NativeTerminalView: NSViewRepresentable {
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
+        textView.setTerminalFontSize(fontSize)
         context.coordinator.bind(to: session, version: sessionVersion)
         return scrollView
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
+        if let tv = context.coordinator.textView {
+            tv.setTerminalFontSize(fontSize)
+        }
         if context.coordinator.currentSessionID != session.id || context.coordinator.lastSessionVersion != sessionVersion {
             context.coordinator.bind(to: session, version: sessionVersion)
         }
@@ -86,8 +91,22 @@ final class TerminalNSTextView: NSTextView {
     var onSendData: ((Data) -> Void)?
     var onResizeGrid: ((UInt16, UInt16) -> Void)?
 
-    private let baseFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
-    private let boldFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+    private var currentFontSize: CGFloat = 12.5
+    private var baseFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    private var boldFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+
+    func setTerminalFontSize(_ size: CGFloat) {
+        guard abs(size - currentFontSize) > 0.1 else { return }
+        currentFontSize = size
+        baseFont = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        boldFont = NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+        self.font = baseFont
+        if let storage = textStorage, storage.length > 0 {
+            storage.beginEditing()
+            storage.addAttribute(.font, value: baseFont, range: NSRange(location: 0, length: storage.length))
+            storage.endEditing()
+        }
+    }
 
     private var currentForeground: NSColor = MaterialTheme.terminalForegroundNS
     private var isBold = false

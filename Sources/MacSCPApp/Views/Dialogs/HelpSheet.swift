@@ -32,7 +32,7 @@ struct HelpSheet: View {
             title: "Supported Protocols",
             icon: "network",
             sections: [
-                ("SFTP & SCP (SSH)", "Supports password, private key (+ passphrase), and SSH Agent authentication. Includes SHA-256 host key verification, 30-second keep-alive, chmod, chown, and single-login into the embedded SSH terminal."),
+                ("SFTP & SCP (SSH)", "Supports password, private key (+ passphrase), SSH Agent, Jump Host (ProxyJump), and Local/Remote Port Forwarding (-L/-R). Includes SHA-256 host key verification, 30-second keep-alive, chmod, chown, remote tar.gz/zip compress & extract, folder size (du -sh), and single-login into the embedded SSH terminal."),
                 ("FTP & FTPS", "Supports plain FTP, Explicit TLS (FTPES), and Implicit TLS (FTPS) with MLSD/LIST directory parsing and byte-offset transfer resume."),
                 ("WebDAV & Amazon S3", "WebDAV supports HTTP/HTTPS (PROPFIND, PUT, GET, MKCOL, DELETE, MOVE). S3 uses native CryptoKit AWS SigV4 and works with AWS S3, Cloudflare R2, MinIO, and DigitalOcean Spaces."),
                 ("TFTP (UDP)", "Supports RFC 1350 and RFC 2348 OACK (blksize/tsize). Use the GET bar in the Remote pane to download by filename, or Drag & Drop from Local/Finder to PUT.")
@@ -64,7 +64,7 @@ struct HelpSheet: View {
             icon: "terminal",
             sections: [
                 ("Native Controlling PTY", "The always-dark bottom terminal runs a real controlling PTY (forkpty), supporting Ctrl+C, Ctrl+D, Ctrl+Z, Tab completion, arrow history, ANSI colors, and 2D alternate-screen TUI apps like vim, nano, and htop."),
-                ("Single Sign-On & Follow Dir", "Logging into SFTP/SCP automatically logs into the bottom SSH terminal. Enable 'Follow Dir' in the terminal header to automatically cd whenever you navigate Remote folders."),
+                ("Single Sign-On, Snippets & Zoom", "Logging into SFTP/SCP automatically logs into the bottom SSH terminal. Enable 'Follow Dir' to auto-cd, click Snippets for 1-click commands, and press ⌘+ / ⌘- / ⌘0 to zoom terminal font."),
                 ("Clean Termination", "Closing a tab (⌘W) or quitting NiscalaSCP (⌘Q) immediately terminates all SSH/PTY sessions and background watchers.")
             ]
         ),

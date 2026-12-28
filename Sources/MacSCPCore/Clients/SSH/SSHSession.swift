@@ -9,6 +9,7 @@ final class SSHSession {
 
     private(set) var socketFD: Int32 = -1
     private(set) var session: OpaquePointer?
+    private var jumpTunnel: SSHJumpTunnel?
 
     var isConnected: Bool {
         socketFD >= 0 && session != nil
@@ -18,7 +19,21 @@ final class SSHSession {
         _ = Self.globalInitOnce
         disconnect()
 
-        let fd = try openTCPSocket(host: profile.host, port: profile.port)
+        let connectHost: String
+        let connectPort: Int
+        let trimmedJump = profile.jumpHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedJump.isEmpty {
+            let tunnel = SSHJumpTunnel()
+            let forwardedPort = try tunnel.start(jumpHost: trimmedJump, targetHost: profile.host, targetPort: profile.port)
+            self.jumpTunnel = tunnel
+            connectHost = "127.0.0.1"
+            connectPort = forwardedPort
+        } else {
+            connectHost = profile.host
+            connectPort = profile.port
+        }
+
+        let fd = try openTCPSocket(host: connectHost, port: connectPort)
         self.socketFD = fd
 
         guard let sess = macscp_ssh_session_init() else {
@@ -55,6 +70,8 @@ final class SSHSession {
             Darwin.close(socketFD)
             socketFD = -1
         }
+        jumpTunnel?.stop()
+        jumpTunnel = nil
     }
 
     func lastErrorMessage(_ sess: OpaquePointer? = nil) -> String? {

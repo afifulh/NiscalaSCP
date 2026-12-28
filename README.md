@@ -9,20 +9,20 @@ Native macOS dual-pane file transfer client & SSH terminal inspired by **WinSCP*
 ## Highlights
 
 - **6 Transfer Protocols + Built-in TFTP Server**:
-  - **SFTP & SCP** (`libssh2` bundled): Password, Private Key + Passphrase, SSH Agent, SHA-256 `known_hosts` verification, 30s Keep-Alive + 1-click Reconnect, `chmod`, `chown`.
+  - **SFTP & SCP** (`libssh2` bundled): Password, Private Key + Passphrase, SSH Agent, **SSH Jump Host (`ProxyJump`)**, **SSH Port Forwarding (`-L`/`-R`)**, SHA-256 `known_hosts` verification, 30s Keep-Alive + 1-click Reconnect, `chmod`, `chown`, **Remote Archive (`.tar.gz`/`.zip` compress & extract)**, and **Folder Size (`du -sh`)**.
   - **FTP / FTPS** (`libcurl` bundled): Plain FTP, Explicit TLS (FTPES), Implicit TLS (FTPS), `MLSD` + `LIST`, byte-offset resume.
   - **WebDAV**: Native `URLSession` + `XMLParser` (HTTP/HTTPS).
-  - **Amazon S3 & S3-Compatible**: Native `CryptoKit` AWS SigV4 (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces).
+  - **Amazon S3 & S3-Compatible**: Native `CryptoKit` AWS SigV4 (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces) + **Copy Pre-signed URL** (1h / 24h / 7d).
   - **TFTP Client & Built-in TFTP Server**: Pure Swift UDP (`RFC 1350` + `RFC 2348` `blksize`/`tsize`), GET by filename, Drag & Drop PUT, Tftpd64-style server with LAN IP copy & path-traversal protection.
 - **Material Design 3 Dual-Pane Commander UI**:
   - **Left**: Local macOS filesystem | **Right**: Remote server | **Bottom**: Always-dark native PTY terminal
   - Interactive **Breadcrumbs** + **★ Favorite Folders** per host
   - Full column sorting (**Name**, **Size**, **Modified**, **Created**, **Owner**)
-  - Inline filter & **Recursive Subfolder Search** (`⌘F`), Quick Look (`⌘Y`), **Auto / Light / Dark** appearance
+  - Inline filter & **Recursive Subfolder Search** (`⌘F`), **Quick Look for Local & Remote files (`⌘Y`)**, **Side-by-Side File Diff (Local vs Remote)**, **Auto / Light / Dark** appearance
 - **Multi-Tab Sessions, Importer & Native PTY Terminal**:
-  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, double-click host to connect
+  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, **Session Restore** on launch, double-click host to connect
   - **Session Importer (`⌥⌘I`) & Exporter**: Import with preview & duplicate detection from **Termius** (CSV / SSH Config / JSON), **WinSCP** (`.ini`), **FileZilla** (`sitemanager.xml`), **Cyberduck** (`.duck` & auto-detect), **OpenSSH Config**, **CSV**, and **NiscalaSCP JSON** — plus export to **JSON** or **OpenSSH Config**
-  - **Single Sign-On** into both SFTP/SCP and the bottom SSH terminal (`forkpty` controlling PTY with `Ctrl+C`, `Tab`, ANSI colors, blinking cursor, **Follow Dir**, and 2D VT100 alternate screen for `vim`/`nano`/`htop`)
+  - **Single Sign-On** into both SFTP/SCP and the bottom SSH terminal (`forkpty` controlling PTY with `Ctrl+C`, `Tab`, ANSI colors, blinking cursor, **Follow Dir**, **Command Snippets**, **Font Zoom `⌘+`/`⌘-`/`⌘0`**, and 2D VT100 alternate screen for `vim`/`nano`/`htop`)
   - Guaranteed SSH & PTY cleanup on tab close and app quit (`⌘Q`)
 - **Advanced Transfers, Password Managers & Auto-Updates**:
   - **Double-click** any Local or Remote file to **Edit / Preview** in your default macOS app (with automatic re-upload on save for remote files)
@@ -50,6 +50,11 @@ Native macOS dual-pane file transfer client & SSH terminal inspired by **WinSCP*
 ## Installation
 
 Download the latest standalone `.dmg` from [GitHub Releases](https://github.com/afifulh/NiscalaSCP/releases), open it, and drag **NiscalaSCP.app** into **Applications**. All required libraries (`libssh2`, `libcurl`, OpenSSL) are bundled inside the `.app` — no Homebrew installation needed!
+
+Or install via the included Homebrew Cask formula ([Packaging/Homebrew/niscalascp.rb](Packaging/Homebrew/niscalascp.rb)):
+```bash
+brew install --cask Packaging/Homebrew/niscalascp.rb
+```
 
 ## Documentation
 

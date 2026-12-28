@@ -81,6 +81,65 @@ public struct AWSSigV4Signer: Sendable {
         return signed
     }
 
+    /// Generates a SigV4 query-string pre-signed GET URL valid for `expiresInSeconds` (max 604800 = 7 days).
+    public func presignGET(
+        url: URL,
+        expiresInSeconds: Int = 3600,
+        date: Date = Date()
+    ) -> URL? {
+        guard let host = url.host else { return nil }
+        let clampedExpires = max(60, min(604_800, expiresInSeconds))
+        let amzDate = Self.formatAMZDate(date)
+        let dateStamp = Self.formatDateStamp(date)
+        let credentialScope = "\(dateStamp)/\(region)/\(service)/aws4_request"
+        let hostHeader: String
+        if let port = url.port, port != 80 && port != 443 {
+            hostHeader = "\(host):\(port)"
+        } else {
+            hostHeader = host
+        }
+
+        let canonicalURI = Self.canonicalURI(from: url)
+        var queryPairs: [(String, String)] = [
+            ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+            ("X-Amz-Credential", "\(accessKeyId)/\(credentialScope)"),
+            ("X-Amz-Date", amzDate),
+            ("X-Amz-Expires", "\(clampedExpires)"),
+            ("X-Amz-SignedHeaders", "host")
+        ]
+        queryPairs.sort { $0.0 < $1.0 }
+        let canonicalQuery = queryPairs
+            .map { "\(Self.awsPercentEncode($0.0))=\(Self.awsPercentEncode($0.1))" }
+            .joined(separator: "&")
+
+        let canonicalRequest = [
+            "GET",
+            canonicalURI,
+            canonicalQuery,
+            "host:\(hostHeader)\n",
+            "host",
+            "UNSIGNED-PAYLOAD"
+        ].joined(separator: "\n")
+
+        let stringToSign = [
+            "AWS4-HMAC-SHA256",
+            amzDate,
+            credentialScope,
+            Self.sha256Hex(Data(canonicalRequest.utf8))
+        ].joined(separator: "\n")
+
+        let kDate = Self.hmacSHA256(key: Data("AWS4\(secretAccessKey)".utf8), data: Data(dateStamp.utf8))
+        let kRegion = Self.hmacSHA256(key: kDate, data: Data(region.utf8))
+        let kService = Self.hmacSHA256(key: kRegion, data: Data(service.utf8))
+        let kSigning = Self.hmacSHA256(key: kService, data: Data("aws4_request".utf8))
+        let signature = Self.hmacSHA256(key: kSigning, data: Data(stringToSign.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+
+        let base = url.absoluteString.split(separator: "?").first.map(String.init) ?? url.absoluteString
+        return URL(string: "\(base)?\(canonicalQuery)&X-Amz-Signature=\(signature)")
+    }
+
     public static func sha256Hex(_ data: Data) -> String {
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()

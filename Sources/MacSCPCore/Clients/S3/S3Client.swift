@@ -211,6 +211,12 @@ public actor S3Client: RemoteFileSystem {
         throw MacSCPError.unsupportedOperation("Amazon S3 does not support POSIX chown ownership.")
     }
 
+    public func generatePresignedURL(remotePath: String, expiresInSeconds: Int) async throws -> URL? {
+        guard let signer else { throw MacSCPError.notConnected }
+        let url = try objectURL(forKey: s3Key(for: remotePath))
+        return signer.presignGET(url: url, expiresInSeconds: expiresInSeconds)
+    }
+
     // MARK: - Helpers
 
     private func bucketBaseComponents() throws -> URLComponents {

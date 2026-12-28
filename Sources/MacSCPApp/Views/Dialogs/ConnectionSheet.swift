@@ -33,6 +33,12 @@ struct ConnectionSheet: View {
     @State private var localUnlockPrompt: PendingVaultUnlockPrompt?
     @State private var sshAuthKind = 0 // 0 = password, 1 = key, 2 = agent
     @State private var privateKeyPath = "~/.ssh/id_ed25519"
+    @State private var jumpHost = ""
+    @State private var sshTunnels: [SSHTunnelRule] = []
+    @State private var newTunnelDirection: TunnelDirection = .local
+    @State private var newTunnelLocalPort = 5432
+    @State private var newTunnelRemoteHost = "127.0.0.1"
+    @State private var newTunnelRemotePort = 5432
     @State private var ftpTLSMode: FTPTLSMode = .explicit
     @State private var useHTTPS = true
     @State private var allowInsecureCerts = false
@@ -312,6 +318,61 @@ struct ConnectionSheet: View {
                     Section("Paths") {
                         TextField("Initial Remote Directory", text: $initialRemotePath)
                     }
+
+                    if protocolType == .sftp || protocolType == .scp {
+                        Section("SSH Jump Host & Port Forwarding") {
+                            TextField("Jump Host / Bastion (optional, e.g. user@bastion:22)", text: $jumpHost)
+
+                            ForEach($sshTunnels) { $rule in
+                                HStack(spacing: 8) {
+                                    Toggle("", isOn: $rule.enabled)
+                                        .labelsHidden()
+                                        .toggleStyle(.checkbox)
+                                    Text(rule.summary)
+                                        .font(.system(size: 12, design: .monospaced))
+                                    Spacer()
+                                    Button {
+                                        sshTunnels.removeAll { $0.id == rule.id }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                Picker("", selection: $newTunnelDirection) {
+                                    ForEach(TunnelDirection.allCases) { dir in
+                                        Text(dir.displayName).tag(dir)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 105)
+
+                                TextField("Local", value: $newTunnelLocalPort, format: .number.grouping(.never))
+                                    .frame(width: 58)
+                                Text("→")
+                                    .foregroundStyle(.secondary)
+                                TextField("Remote Host", text: $newTunnelRemoteHost)
+                                TextField("Port", value: $newTunnelRemotePort, format: .number.grouping(.never))
+                                    .frame(width: 58)
+
+                                Button("Add") {
+                                    let hostTrim = newTunnelRemoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !hostTrim.isEmpty, newTunnelLocalPort > 0, newTunnelRemotePort > 0 else { return }
+                                    sshTunnels.append(SSHTunnelRule(
+                                        direction: newTunnelDirection,
+                                        localPort: newTunnelLocalPort,
+                                        remoteHost: hostTrim,
+                                        remotePort: newTunnelRemotePort
+                                    ))
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
                 }
                 .formStyle(.grouped)
 
@@ -427,7 +488,9 @@ struct ConnectionSheet: View {
             ftpTLSMode: ftpTLSMode,
             useHTTPS: useHTTPS,
             allowInsecureCerts: allowInsecureCerts,
-            passwordSource: builtPasswordSource
+            passwordSource: builtPasswordSource,
+            jumpHost: jumpHost.trimmingCharacters(in: .whitespacesAndNewlines),
+            sshTunnels: sshTunnels
         )
     }
 
@@ -442,6 +505,8 @@ struct ConnectionSheet: View {
         ftpTLSMode = p.ftpTLSMode
         useHTTPS = p.useHTTPS
         allowInsecureCerts = p.allowInsecureCerts
+        jumpHost = p.jumpHost
+        sshTunnels = p.sshTunnels
         pmTestResult = nil
 
         if let source = p.passwordSource, source.provider != .localVault {
@@ -484,6 +549,8 @@ struct ConnectionSheet: View {
         pmReference = ""
         pmDatabasePath = ""
         pmTestResult = nil
+        jumpHost = ""
+        sshTunnels = []
         initialRemotePath = "/"
         s3AccessKeyId = ""
         s3Bucket = ""

@@ -19,7 +19,7 @@
 | `F2` | Rename Selected Item |
 | `⌘I` | Change Permissions (`chmod`) |
 | `⇧⌘I` | Change Owner / Group (`chown`) |
-| `⌘Y` | Quick Look Selected Local File |
+| `⌘Y` | Quick Look Selected File (Local or Remote) |
 | `⌘⌫` | Delete Selected Items |
 
 ## Transfers, Sync & Terminal
@@ -40,3 +40,4 @@
 | `Ctrl+Z` | Suspend foreground process (`SIGTSTP`) |
 | `Ctrl+L` / `⌘K` | Clear terminal screen |
 | `⌘C` / `⌘V` | Copy selection / Paste into PTY |
+| `⌘+` / `⌘-` / `⌘0` | Zoom Terminal Font Larger / Smaller / Reset |

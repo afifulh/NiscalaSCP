@@ -175,6 +175,15 @@ public actor SCPClient: RemoteFileSystem {
         }
     }
 
+    public func executeShellCommand(_ command: String) async throws -> String {
+        let res = try ssh.execCommand(command)
+        if res.exitCode != 0 {
+            let msg = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw MacSCPError.operationFailed(operation: "Remote Command", message: msg.isEmpty ? "Exit code \(res.exitCode)" : msg)
+        }
+        return res.stdout
+    }
+
     public func changePermissions(path: String, mode: UInt16) async throws {
         let quoted = PathUtilities.posixShellQuote(PathUtilities.normalizeRemotePath(path))
         let octal = String(format: "%04o", mode & 0o7777)
