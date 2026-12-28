@@ -211,6 +211,17 @@ struct ConnectionSheet: View {
                             TextField("Access Key ID", text: $s3AccessKeyId)
                             SecureField("Secret Access Key", text: $secret)
                         }
+                    } else if protocolType == .tftp {
+                        Section("TFTP Server (UDP, No Authentication)") {
+                            HStack {
+                                TextField("Host name or IP", text: $host)
+                                TextField("Port", value: $port, format: .number)
+                                    .frame(width: 72)
+                            }
+                            Text("TFTP uses UDP (default port 69) with no login. Use Drag & Drop to PUT files or the GET bar to download by filename.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         Section("Server") {
                             HStack {
@@ -326,6 +337,8 @@ struct ConnectionSheet: View {
             auth = username.isEmpty ? .anonymous : .password
         case .webdav:
             auth = .password
+        case .tftp:
+            auth = .anonymous
         case .s3:
             auth = .awsCredentials(
                 accessKeyId: s3AccessKeyId,

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainWindowView: View {
     @Bindable var appState: AppState
+    @State private var tftpGetFilename = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,6 +81,10 @@ struct MainWindowView: View {
                         Divider()
 
                         if appState.isConnected {
+                            if appState.activeProfile?.protocolType == .tftp {
+                                tftpGetBar
+                                Divider()
+                            }
                             if appState.showRemoteFilter {
                                 paneFilterBar(text: $appState.remoteFilterText) {
                                     appState.showRemoteFilter = false
@@ -159,6 +164,13 @@ struct MainWindowView: View {
                 Divider()
 
                 Button {
+                    appState.showTFTPServerSheet = true
+                } label: {
+                    Label("TFTP Server", systemImage: appState.isTFTPServerRunning ? "antenna.radiowaves.left.and.right.circle.fill" : "antenna.radiowaves.left.and.right")
+                }
+                .help(appState.isTFTPServerRunning ? "TFTP Server Running (UDP :\(appState.tftpBoundPort))" : "Open Built-in TFTP Server")
+
+                Button {
                     appState.showSynchronizeSheet = true
                 } label: {
                     Label("Synchronize", systemImage: "arrow.left.arrow.right.circle")
@@ -235,6 +247,9 @@ struct MainWindowView: View {
         }
         .sheet(isPresented: $appState.showUpdateSheet) {
             UpdateSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showTFTPServerSheet) {
+            TFTPServerSheet(appState: appState)
         }
         .sheet(item: $appState.pendingHostKeyPrompt) { prompt in
             HostKeyVerificationSheet(
@@ -337,6 +352,36 @@ struct MainWindowView: View {
                 await appState.updater.checkForUpdates(silent: true)
             }
         }
+    }
+
+    private var tftpGetBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.doc")
+                .font(.caption)
+                .foregroundStyle(MaterialTheme.primary)
+            TextField("TFTP GET filename (e.g. firmware.bin or running-config)…", text: $tftpGetFilename)
+                .textFieldStyle(.plain)
+                .font(.callout)
+                .onSubmit {
+                    triggerTFTPGet()
+                }
+            Button("GET") {
+                triggerTFTPGet()
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+            .disabled(tftpGetFilename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(MaterialTheme.primaryContainer.opacity(0.45))
+    }
+
+    private func triggerTFTPGet() {
+        let name = tftpGetFilename.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        appState.downloadTFTPByFilename(name)
+        tftpGetFilename = ""
     }
 
     private func paneFilterBar(text: Binding<String>, onClose: @escaping () -> Void) -> some View {

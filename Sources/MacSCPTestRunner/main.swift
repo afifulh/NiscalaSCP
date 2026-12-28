@@ -356,6 +356,81 @@ record(runTest("DirectorySyncPlanner 1-way & bidirectional diff") {
     try assertTrue(bi.contains { $0.fileName == "only-remote.txt" && $0.operation == .download })
 })
 
+record(runTest("TFTPPacket RFC 1350 & OACK encode/decode round-trip") {
+    let packets: [TFTPPacket] = [
+        .rrq(filename: "firmware.bin", mode: "octet", options: ["blksize": "1468", "tsize": "0"]),
+        .wrq(filename: "backup.cfg", mode: "octet", options: ["blksize": "1024", "tsize": "4096"]),
+        .data(block: 42, payload: Data("Hello TFTP".utf8)),
+        .ack(block: 42),
+        .error(code: 2, message: "Access violation"),
+        .oack(options: ["blksize": "1468", "tsize": "12345"])
+    ]
+    for pkt in packets {
+        let decoded = TFTPPacket.decode(pkt.encode())
+        try assertEqual(decoded, pkt)
+    }
+})
+
+record(runTest("TFTPServer blocks path traversal outside rootDirectory") {
+    let root = URL(fileURLWithPath: "/tmp/tftp-root", isDirectory: true)
+    try assertEqual(TFTPServer.resolveSafePath(filename: "../etc/passwd", rootDirectory: root), nil)
+    try assertEqual(TFTPServer.resolveSafePath(filename: "sub/../../secret", rootDirectory: root), nil)
+    let valid = TFTPServer.resolveSafePath(filename: "images/router.bin", rootDirectory: root)
+    try assertEqual(valid?.path, "/tmp/tftp-root/images/router.bin")
+})
+
+record(runTest("TFTPClient <-> TFTPServer end-to-end 32KB PUT & GET loopback") {
+    let rootDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("NiscalaTFTPServer-\(UUID().uuidString)", isDirectory: true)
+    let clientDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("NiscalaTFTPClient-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: clientDir, withIntermediateDirectories: true)
+    defer {
+        try? FileManager.default.removeItem(at: rootDir)
+        try? FileManager.default.removeItem(at: clientDir)
+    }
+
+    let server = TFTPServer()
+    try server.start(config: TFTPServerConfig(rootDirectory: rootDir, port: 0, allowWrite: true, maxBlockSize: 1468)) { _ in }
+    defer { server.stop() }
+    let port = Int(server.boundPort)
+    try assertTrue(port > 0, "Expected ephemeral UDP port")
+
+    // Create 32 KB pseudo-random payload (spans > 22 blocks at 1468B)
+    let payloadBytes = (0..<32768).map { UInt8(($0 * 31 + 17) & 0xFF) }
+    let payload = Data(payloadBytes)
+    let uploadSrc = clientDir.appendingPathComponent("firmware.bin")
+    let downloadDst = clientDir.appendingPathComponent("firmware-downloaded.bin")
+    try payload.write(to: uploadSrc)
+
+    let profile = ConnectionProfile(protocolType: .tftp, host: "127.0.0.1", port: port)
+    let client = TFTPClient(profile: profile)
+
+    final class Box: @unchecked Sendable { var error: Error? }
+    let box = Box()
+    let sem = DispatchSemaphore(value: 0)
+    Task.detached {
+        do {
+            try await client.connect()
+            try await client.upload(localURL: uploadSrc, remotePath: "/firmware.bin") { _ in }
+            try await client.download(remotePath: "/firmware.bin", localURL: downloadDst) { _ in }
+            await client.disconnect()
+        } catch {
+            box.error = error
+        }
+        sem.signal()
+    }
+    let waitResult = sem.wait(timeout: .now() + 10)
+    try assertTrue(waitResult == .success, "TFTP loopback test timed out")
+    if let err = box.error { throw err }
+
+    let onServer = try Data(contentsOf: rootDir.appendingPathComponent("firmware.bin"))
+    let downloaded = try Data(contentsOf: downloadDst)
+    try assertEqual(onServer, payload, "Server file matches uploaded bytes")
+    try assertEqual(downloaded, payload, "Downloaded file matches original bytes")
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

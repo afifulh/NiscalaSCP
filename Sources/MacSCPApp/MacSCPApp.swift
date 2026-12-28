@@ -133,6 +133,12 @@ struct NiscalaSCPApplication: App {
 
                 Divider()
 
+                Button("Built-in TFTP Server…") {
+                    appState.showTFTPServerSheet = true
+                }
+
+                Divider()
+
                 Button("Synchronize Directories…") {
                     appState.showSynchronizeSheet = true
                 }

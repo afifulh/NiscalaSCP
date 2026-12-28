@@ -4,12 +4,13 @@ Native macOS dual-pane file transfer client inspired by **WinSCP** and **Materia
 
 ## Features
 
-- **5 Transfer Protocols**:
+- **6 Transfer Protocols + Built-in TFTP Server**:
   - **SFTP** (`libssh2`: password, private key + passphrase, SSH agent, SHA-256 `known_hosts` verification)
   - **SCP** (`libssh2` SCP stream + safe POSIX shell-quoted operations)
   - **FTP / FTPS** (`libcurl`: plain FTP, Explicit TLS / FTPES, Implicit TLS / FTPS, `MLSD` + UNIX `LIST`)
   - **WebDAV** (`URLSession` + `XMLParser`: `PROPFIND`, `MKCOL`, `PUT`, `GET`, `DELETE`, `MOVE`)
   - **Amazon S3 & S3-Compatible** (`URLSession` + `CryptoKit` AWS SigV4: AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces)
+  - **TFTP Client & Built-in TFTP Server** (pure Swift UDP RFC 1350 + RFC 2348 `OACK` `blksize`/`tsize`, GET by filename, Drag & Drop PUT, Tftpd64-style server with LAN IP display & path traversal protection)
 - **Dual-Pane Commander UI (Material Design 3)**:
   - Left: Local macOS filesystem | Right: Remote server | Bottom: Always-dark native PTY Terminal
   - Auto / Light / Dark appearance toggle

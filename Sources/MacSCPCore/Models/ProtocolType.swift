@@ -7,6 +7,7 @@ public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable 
     case ftps
     case webdav
     case s3
+    case tftp
 
     public var id: String { rawValue }
 
@@ -18,6 +19,7 @@ public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable 
         case .ftps: return "FTPS"
         case .webdav: return "WebDAV"
         case .s3: return "Amazon S3"
+        case .tftp: return "TFTP"
         }
     }
 
@@ -28,6 +30,7 @@ public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable 
         case .ftps: return 990
         case .webdav: return 443
         case .s3: return 443
+        case .tftp: return 69
         }
     }
 
@@ -39,6 +42,7 @@ public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable 
         case .ftps: return "blue"
         case .webdav: return "purple"
         case .s3: return "yellow"
+        case .tftp: return "cyan"
         }
     }
 }

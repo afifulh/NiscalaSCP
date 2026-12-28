@@ -94,9 +94,19 @@ public final class AppState {
     public var showConnectionSheet = false
     public var showSynchronizeSheet = false
     public var showUpdateSheet = false
+    public var showTFTPServerSheet = false
     public var showBottomDrawer = true
     public var bottomDrawerTab: BottomDrawerTab = .terminal
     public var errorMessage: String?
+
+    // Built-in TFTP Server State
+    public var isTFTPServerRunning = false
+    public var tftpBoundPort: UInt16 = 6969
+    public var tftpServerPort: Int = 6969
+    public var tftpServerRootPath: String = NSHomeDirectory()
+    public var tftpServerAllowWrite = false
+    public var tftpServerEvents: [TFTPServerEvent] = []
+    private let tftpServer = TFTPServer()
 
     // Dialog State
     public var pendingNewFolderPane: ActivePane?
@@ -416,6 +426,8 @@ public final class AppState {
     }
 
     public func terminateAllSessionsSync() {
+        tftpServer.stop()
+        isTFTPServerRunning = false
         for (_, task) in runningTasks {
             task.cancel()
         }
@@ -423,6 +435,54 @@ public final class AppState {
         for tab in tabs {
             tab.terminateImmediately()
         }
+    }
+
+    // MARK: - Built-in TFTP Server & TFTP GET by Filename
+
+    public func startTFTPServer() {
+        let rootURL = URL(fileURLWithPath: tftpServerRootPath.isEmpty ? localPath : tftpServerRootPath)
+        let port = UInt16(clamping: max(1, min(65535, tftpServerPort)))
+        let config = TFTPServerConfig(
+            rootDirectory: rootURL,
+            port: port,
+            allowWrite: tftpServerAllowWrite
+        )
+        do {
+            try tftpServer.start(config: config) { [weak self] event in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.tftpServerEvents.append(event)
+                    if self.tftpServerEvents.count > 200 {
+                        self.tftpServerEvents.removeFirst(self.tftpServerEvents.count - 200)
+                    }
+                    self.log("TFTP Server [\(event.direction)] \(event.clientIP) \(event.filename): \(event.status)", level: event.isError ? "WARN" : "INFO")
+                }
+            }
+            isTFTPServerRunning = true
+            tftpBoundPort = tftpServer.boundPort
+            log("Built-in TFTP Server started on UDP :\(tftpBoundPort) (root: \(rootURL.path))")
+        } catch {
+            errorMessage = error.localizedDescription
+            log("TFTP Server start failed: \(error.localizedDescription)", level: "ERROR")
+        }
+    }
+
+    public func stopTFTPServer() {
+        tftpServer.stop()
+        isTFTPServerRunning = false
+        log("Built-in TFTP Server stopped.")
+    }
+
+    public func downloadTFTPByFilename(_ filename: String) {
+        let trimmed = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let remoteFullPath = PathUtilities.joinRemotePath(activeTab.remotePath, trimmed)
+        let syntheticEntry = FileEntry(
+            name: PathUtilities.lastPathComponent(remoteFullPath),
+            path: remoteFullPath,
+            isDirectory: false
+        )
+        downloadRemoteEntries([syntheticEntry])
     }
 
     // MARK: - Local Filesystem & Quick Look

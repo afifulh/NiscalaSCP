@@ -16,6 +16,8 @@ public enum ClientFactory {
             return WebDAVClient(profile: profile, credentials: credentials)
         case .s3:
             return S3Client(profile: profile, credentials: credentials)
+        case .tftp:
+            return TFTPClient(profile: profile)
         }
     }
 }
