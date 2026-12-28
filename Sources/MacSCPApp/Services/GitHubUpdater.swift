@@ -31,6 +31,7 @@ public enum UpdateState: Equatable, Sendable {
 public final class GitHubUpdater {
     public static let repoOwner = "afifulh"
     public static let repoName = "NiscalaSCP"
+    private static let skippedVersionKey = "niscalascp.skippedUpdateVersion"
 
     public private(set) var state: UpdateState = .idle
     public private(set) var latestRelease: GitHubReleaseInfo?
@@ -45,11 +46,20 @@ public final class GitHubUpdater {
 
     public init() {}
 
-    public func checkForUpdates(silent: Bool = false) async {
+    public func skipVersion(_ version: String) {
+        UserDefaults.standard.set(version, forKey: Self.skippedVersionKey)
+    }
+
+    public func isVersionSkipped(_ version: String) -> Bool {
+        UserDefaults.standard.string(forKey: Self.skippedVersionKey) == version
+    }
+
+    @discardableResult
+    public func checkForUpdates(silent: Bool = false) async -> Bool {
         state = .checking
         guard let apiURL = URL(string: "https://api.github.com/repos/\(Self.repoOwner)/\(Self.repoName)/releases/latest") else {
             state = .failed("Invalid GitHub API URL.")
-            return
+            return false
         }
 
         var req = URLRequest(url: apiURL)
@@ -61,21 +71,21 @@ public final class GitHubUpdater {
             let (data, response) = try await URLSession.shared.data(for: req)
             guard let http = response as? HTTPURLResponse else {
                 state = .failed("Invalid HTTP response.")
-                return
+                return false
             }
             if http.statusCode == 404 {
-                state = .upToDate(current: currentVersionString)
-                return
+                state = silent ? .idle : .upToDate(current: currentVersionString)
+                return false
             }
             guard http.statusCode == 200 else {
-                state = .failed("GitHub API returned HTTP \(http.statusCode).")
-                return
+                state = silent ? .idle : .failed("GitHub API returned HTTP \(http.statusCode).")
+                return false
             }
 
             let decoded = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
             guard let remoteVer = SemVer(string: decoded.tag_name) else {
-                state = .failed("Unrecognized release tag: \(decoded.tag_name)")
-                return
+                state = silent ? .idle : .failed("Unrecognized release tag: \(decoded.tag_name)")
+                return false
             }
 
             let zipAsset = decoded.assets.first {
@@ -97,11 +107,17 @@ public final class GitHubUpdater {
 
             if remoteVer > currentVersion {
                 state = .updateAvailable(version: remoteVer.description)
+                if silent && isVersionSkipped(remoteVer.description) {
+                    return false
+                }
+                return true
             } else {
                 state = silent ? .idle : .upToDate(current: currentVersionString)
+                return false
             }
         } catch {
             state = silent ? .idle : .failed(error.localizedDescription)
+            return false
         }
     }
 

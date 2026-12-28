@@ -348,9 +348,7 @@ struct MainWindowView: View {
             if !appState.terminal.isRunning {
                 appState.terminal.startLocalShell(directory: appState.localPath)
             }
-            Task {
-                await appState.updater.checkForUpdates(silent: true)
-            }
+            appState.checkForUpdatesOnLaunch()
         }
     }
 

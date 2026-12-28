@@ -125,6 +125,7 @@ public final class AppState {
     private var transferContexts: [UUID: QueuedTransferContext] = [:]
     private var runningTasks: [UUID: Task<Void, Never>] = [:]
     private var applyToAllConflictAction: ConflictAction?
+    private var hasCheckedStartupUpdate = false
     private let profileStore = ProfileStore()
     private let vault = EncryptedVaultStore.shared
     private let knownHosts = SSHKnownHostsManager.shared
@@ -182,6 +183,19 @@ public final class AppState {
         let q = remoteFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return remoteEntries }
         return remoteEntries.filter { $0.name.lowercased().contains(q) }
+    }
+
+    public func checkForUpdatesOnLaunch() {
+        guard !hasCheckedStartupUpdate else { return }
+        hasCheckedStartupUpdate = true
+        Task { [weak self] in
+            guard let self else { return }
+            let shouldNotify = await self.updater.checkForUpdates(silent: true)
+            if shouldNotify, case .updateAvailable(let version) = self.updater.state {
+                self.log("New NiscalaSCP update available: v\(version)")
+                self.showUpdateSheet = true
+            }
+        }
     }
 
     public func toggleFilterForActivePane() {

@@ -102,7 +102,11 @@ struct UpdateSheet: View {
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
 
-                if case .updateAvailable = updater.state {
+                if case .updateAvailable(let ver) = updater.state {
+                    Button("Skip This Version") {
+                        updater.skipVersion(ver)
+                        dismiss()
+                    }
                     Button("Download & Install") {
                         Task {
                             await updater.downloadAndInstall {
