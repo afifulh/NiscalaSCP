@@ -164,13 +164,19 @@ public final class GitHubUpdater {
 
             state = .installing
 
-            // Extract using macOS ditto (preserves symlinks & resource forks)
-            let ditto = Process()
-            ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            ditto.arguments = ["-x", "-k", localZip.path, unzipDir.path]
-            try ditto.run()
-            ditto.waitUntilExit()
-            guard ditto.terminationStatus == 0 else {
+            // Extract on background thread using macOS ditto (preserves symlinks & resource forks)
+            let zipPath = localZip.path
+            let extractPath = unzipDir.path
+            let exitStatus: Int32 = try await Task.detached(priority: .userInitiated) {
+                let ditto = Process()
+                ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                ditto.arguments = ["-x", "-k", zipPath, extractPath]
+                try ditto.run()
+                ditto.waitUntilExit()
+                return ditto.terminationStatus
+            }.value
+
+            guard exitStatus == 0 else {
                 state = .failed("Failed to extract update archive.")
                 return
             }
@@ -196,23 +202,30 @@ public final class GitHubUpdater {
             let script = """
             #!/usr/bin/env bash
             set -e
-            while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
+            for _ in $(seq 1 50); do
+                kill -0 \(pid) 2>/dev/null || break
+                sleep 0.1
+            done
             rm -rf "\(targetAppPath)"
             mv "\(extractedApp.path)" "\(targetAppPath)"
+            xattr -dr com.apple.quarantine "\(targetAppPath)" 2>/dev/null || true
             rm -rf "\(stagingRoot.path)"
-            open "\(targetAppPath)"
+            open -n "\(targetAppPath)"
             """
             try script.write(to: scriptURL, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: scriptURL.path)
 
             onBeforeQuit()
 
+            // Launch completely detached so it survives exit(0)
             let launcher = Process()
             launcher.executableURL = URL(fileURLWithPath: "/bin/bash")
-            launcher.arguments = [scriptURL.path]
+            launcher.arguments = ["-c", "nohup \"\(scriptURL.path)\" </dev/null >/dev/null 2>&1 &"]
             try launcher.run()
+            launcher.waitUntilExit()
 
-            NSApplication.shared.terminate(nil)
+            // Exit immediately even while modal UpdateSheet is presented
+            exit(0)
         } catch {
             state = .failed(error.localizedDescription)
         }
