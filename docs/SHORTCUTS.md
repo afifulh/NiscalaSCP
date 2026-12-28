@@ -6,7 +6,8 @@
 | `⌘N` | Open New Connection / Saved Sessions |
 | `⌥⌘I` | Import Sessions (Termius, WinSCP, FileZilla, Cyberduck, SSH Config, CSV, JSON) |
 | `⌘T` | Open New Session Tab |
-| `⌘W` | Close Active Tab (terminates SSH & PTY) |
+| `⌘W` | Close Active Tab (with confirmation if connected; terminates SSH & PTY) |
+| `⌘Q` | Quit NiscalaSCP (with confirmation if remote sessions are active) |
 | `⌘1` – `⌘9` | Switch to Tab 1–9 |
 | `⌘R` | Refresh Active Pane |
 | `⇧⌘.` | Toggle Hidden Files |
@@ -32,7 +33,7 @@
 | `⌥⌘T` | Open External macOS Terminal.app in Current Remote Path |
 | `⌘?` | Open NiscalaSCP Help Center |
 
-## Embedded Terminal
+## Embedded & Full-Window Terminal
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl+C` | Send `SIGINT` to foreground process |

@@ -21,8 +21,8 @@ struct HelpSheet: View {
             title: "Quick Start",
             icon: "bolt.fill",
             sections: [
-                ("Connecting to a Server", "Click the + button in the tab bar or press ⌘N to open Saved Sessions. Choose a protocol (SFTP, SCP, FTP/FTPS, WebDAV, S3, or TFTP), fill in your host details, and click Connect. Double-clicking any saved host connects immediately."),
-                ("Multi-Tab Sessions & Host Groups", "Press ⌘T to open a new host tab while keeping existing connections active. Organize servers into Host Groups (e.g. Production, Staging), or click Import… (⌥⌘I) to migrate sessions from Termius, WinSCP, FileZilla, Cyberduck, OpenSSH, CSV, or JSON."),
+                ("Connecting to a Server", "Click the + button in the tab bar or press ⌘N to open Saved Sessions. Choose a protocol (SFTP, SCP, SSH Terminal, FTP/FTPS, WebDAV, S3, or TFTP), sort hosts by A–Z or Recent, fill in your details, and click Connect. Double-clicking any saved host connects immediately."),
+                ("Multi-Tab Sessions & Host Groups", "Press ⌘T to open a new host tab while keeping existing connections active. Organize servers into Host Groups (e.g. Production, Staging), or click Import… (⌥⌘I) to migrate sessions from Termius, WinSCP, FileZilla, Cyberduck, OpenSSH, CSV, or JSON. Closing active tabs (⌘W), disconnecting, or quitting (⌘Q) asks for confirmation first."),
                 ("Double-Click to Edit / Preview", "Double-clicking any Local file opens it in your default macOS app. Double-clicking any Remote file downloads it to a temp folder, opens it in your default editor/viewer, and automatically uploads changes on save."),
                 ("Breadcrumbs & Favorite Folders", "Click any folder segment in the path bar to jump up quickly, click the edit icon to type a path manually, or click the ★ star button to bookmark favorite folders per host.")
             ]
@@ -32,7 +32,8 @@ struct HelpSheet: View {
             title: "Supported Protocols",
             icon: "network",
             sections: [
-                ("SFTP & SCP (SSH)", "Supports password, private key (+ passphrase), SSH Agent, Jump Host (ProxyJump), and Local/Remote Port Forwarding (-L/-R). Includes SHA-256 host key verification, 30-second keep-alive, chmod, chown, remote tar.gz/zip compress & extract, folder size (du -sh), and single-login into the embedded SSH terminal."),
+                ("SFTP & SCP (SSH)", "Supports password, private key (+ passphrase), SSH Agent, Jump Host (ProxyJump), Local/Remote Port Forwarding (-L/-R), Network Device / Switch Mode (Direct SCP GET bar), and Legacy SSH algorithms. Includes SHA-256 host key verification, keep-alive, chmod, chown, remote tar.gz/zip compress & extract, folder size (du -sh), and single-login into the SSH terminal."),
+                ("SSH Terminal (Full-Window Client)", "Displays a full-window always-dark SSH terminal without file explorers — ideal for switches, routers, firewalls (HPE/Aruba, Cisco IOS, MikroTik, FortiGate), and CLI-only servers."),
                 ("FTP & FTPS", "Supports plain FTP, Explicit TLS (FTPES), and Implicit TLS (FTPS) with MLSD/LIST directory parsing and byte-offset transfer resume."),
                 ("WebDAV & Amazon S3", "WebDAV supports HTTP/HTTPS (PROPFIND, PUT, GET, MKCOL, DELETE, MOVE). S3 uses native CryptoKit AWS SigV4 and works with AWS S3, Cloudflare R2, MinIO, and DigitalOcean Spaces."),
                 ("TFTP (UDP)", "Supports RFC 1350 and RFC 2348 OACK (blksize/tsize). Use the GET bar in the Remote pane to download by filename, or Drag & Drop from Local/Finder to PUT.")
@@ -55,7 +56,7 @@ struct HelpSheet: View {
             sections: [
                 ("Drag & Drop & Conflict Resolution", "Drag files between Local ↔ Remote or from macOS Finder directly into the Remote pane (or onto a specific folder row). If a file already exists, choose Overwrite, Skip, Keep Both, or Overwrite if Newer."),
                 ("Transfer Queue", "Open the Queue tab in the bottom panel to view real-time speed (MB/s), ETA, pause/resume (byte-offset resume on SFTP/FTP), set parallel concurrency (1x–4x), or apply a bandwidth limit."),
-                ("Synchronize & Remote Edit", "Use Synchronize (⇧⌘S) for 1-way or bidirectional diff preview, Keep Remote Up to Date (⌥⌘U) for automatic real-time uploads, or right-click any remote file → Edit in Default Editor for auto-upload on save.")
+                ("Synchronize, Diff & Remote Edit", "Use Synchronize (⇧⌘S) for 1-way or bidirectional diff preview, right-click any file → Compare with Local / Remote for side-by-side text diff, press ⌘Y for Local or Remote Quick Look, or toggle Keep Remote Up to Date (⌥⌘U) for automatic real-time uploads.")
             ]
         ),
         HelpTopic(
@@ -74,7 +75,7 @@ struct HelpSheet: View {
             icon: "command",
             sections: [
                 ("Sessions & Navigation", "⌘N: New Connection   •   ⌥⌘I: Import Sessions   •   ⌘T: New Tab   •   ⌘W: Close Tab   •   ⌘1–⌘9: Switch Tabs   •   ⌘R: Refresh Active Pane   •   ⇧⌘.: Toggle Hidden Files"),
-                ("File Operations & Search", "⌘F: Filter / Search Active Pane   •   ⇧⌘N: New Folder   •   F2: Rename   •   ⌘I: Permissions (chmod)   •   ⇧⌘I: Change Owner (chown)   •   ⌘Y: Quick Look Local File   •   ⌘⌫: Delete"),
+                ("File Operations & Search", "⌘F: Filter / Search Active Pane   •   ⇧⌘N: New Folder   •   F2: Rename   •   ⌘I: Permissions (chmod)   •   ⇧⌘I: Change Owner (chown)   •   ⌘Y: Quick Look (Local or Remote)   •   ⌘⌫: Delete"),
                 ("Transfers, Sync & Terminal", "⌘U: Upload Selected   •   ⌘D: Download Selected   •   ⇧⌘S: Synchronize Directories   •   ⌥⌘U: Keep Remote Up to Date   •   ⌥⌘T: Open External Terminal.app   •   ⌘?: Open Help")
             ]
         ),

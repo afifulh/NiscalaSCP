@@ -50,6 +50,7 @@ enum ScreenshotExporter {
             demoProfile,
             ConnectionProfile(name: "staging-api", group: "Staging", protocolType: .sftp, host: "10.0.2.15", username: "ubuntu"),
             ConnectionProfile(name: "r2-assets", group: "Cloud", protocolType: .s3, host: "r2.cloudflarestorage.com"),
+            ConnectionProfile(name: "aruba-core-sw", group: "Network", protocolType: .ssh, host: "10.10.101.10", username: "admin", jumpHost: "ops@bastion.lan", sshTunnels: [SSHTunnelRule(localPort: 8443, remoteHost: "10.10.101.10", remotePort: 443)], isNetworkDevice: true, allowLegacySSH: true),
             ConnectionProfile(name: "mikrotik-core", group: "Network", protocolType: .tftp, host: "192.168.88.1", port: 69)
         ]
 
@@ -78,7 +79,79 @@ enum ScreenshotExporter {
         // 6. Session Importer Sheet
         renderView(ImportSessionsSheet(appState: state), size: CGSize(width: 760, height: 570), colorScheme: .light, to: outDir.appendingPathComponent("import-sessions.png"))
 
-        print("Exported 6 screenshots to \(outDir.path)")
+        // 7. Side-by-Side File Diff Sheet
+        let localConf = FileEntry(name: "nginx.conf", path: "/Users/dev/Projects/NiscalaSCP/nginx.conf", isDirectory: false, size: 3100)
+        let remoteConf = FileEntry(name: "nginx.conf", path: "/etc/nginx/nginx.conf", isDirectory: false, size: 3250)
+        let diffSample = LineDiffEngine.diff(
+            left: """
+            server {
+                listen 80;
+                server_name example.com;
+                root /var/www/html;
+                client_max_body_size 16M;
+                location / {
+                    try_files $uri $uri/ =404;
+                }
+            }
+            """,
+            right: """
+            server {
+                listen 443 ssl http2;
+                server_name example.com;
+                root /var/www/html;
+                client_max_body_size 64M;
+                location / {
+                    try_files $uri $uri/ =404;
+                }
+                add_header X-Frame-Options SAMEORIGIN;
+            }
+            """
+        )
+        let pendingDiff = PendingFileDiff(localEntry: localConf, remoteEntry: remoteConf, diff: diffSample)
+        renderView(
+            FileDiffSheet(item: pendingDiff, onUploadLocal: {}, onDownloadRemote: {}),
+            size: CGSize(width: 920, height: 600),
+            colorScheme: .light,
+            to: outDir.appendingPathComponent("file-diff.png")
+        )
+
+        // 8. Full-Window SSH Client Mode
+        let sshState = AppState()
+        let switchProfile = ConnectionProfile(
+            name: "core-switch-01",
+            group: "Network",
+            protocolType: .ssh,
+            host: "10.10.101.10",
+            port: 22,
+            username: "admin",
+            jumpHost: "ops@bastion.lan",
+            sshTunnels: [SSHTunnelRule(localPort: 8443, remoteHost: "10.10.101.10", remotePort: 443)],
+            isNetworkDevice: true,
+            allowLegacySSH: true
+        )
+        sshState.activeTab.profile = switchProfile
+        sshState.activeTab.isConnected = true
+        sshState.activeTab.terminal.loadDemoTranscript(
+            label: "SSH: admin@10.10.101.10",
+            text: """
+            Connected to core-switch-01 (10.10.101.10) via ops@bastion.lan
+            Active forward: L :8443 -> 10.10.101.10:443
+
+            CORE-SWITCH-01# show interfaces brief
+             Port     Type        Status    Mode      Flow Ctrl
+             -------  ----------  --------  --------  ---------
+             1/1/1    10G-SFP+    Up        10G-FDX   off
+             1/1/2    10G-SFP+    Up        10G-FDX   off
+             1/1/3    1G-RJ45     Down      Auto      off
+             1/1/4    1G-RJ45     Up        1000-FDX  off
+
+            CORE-SWITCH-01# 
+            """
+        )
+        sshState.appearanceMode = .dark
+        renderView(MainWindowView(appState: sshState), size: CGSize(width: 1180, height: 680), colorScheme: .dark, to: outDir.appendingPathComponent("ssh-terminal-full.png"))
+
+        print("Exported 8 screenshots to \(outDir.path)")
     }
 
     private static func renderView<V: View>(_ view: V, size: CGSize, colorScheme: ColorScheme, to url: URL) {

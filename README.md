@@ -2,27 +2,29 @@
 
 > *Born from a quiet longing for WinSCP on macOS — crafted where no other tool quite felt like home, and thoughtfully shaped around the workflows I reach for every day.*
 
-Native macOS dual-pane file transfer client & SSH terminal inspired by **WinSCP** and **Material Design 3**, built with **Swift 6 + SwiftUI** (Apple Silicon standalone `.app` — **no Homebrew required to run**).
+Native macOS dual-pane file transfer client & full-window SSH terminal inspired by **WinSCP** and **Material Design 3**, built with **Swift 6 + SwiftUI** (Apple Silicon standalone `.app` — **no Homebrew required to run**).
 
 ![NiscalaSCP Main Window](docs/screenshots/main-light.png)
 
 ## Highlights
 
-- **6 Transfer Protocols + Built-in TFTP Server**:
-  - **SFTP & SCP** (`libssh2` bundled): Password, Private Key + Passphrase, SSH Agent, **SSH Jump Host (`ProxyJump`)**, **SSH Port Forwarding (`-L`/`-R`)**, SHA-256 `known_hosts` verification, 30s Keep-Alive + 1-click Reconnect, `chmod`, `chown`, **Remote Archive (`.tar.gz`/`.zip` compress & extract)**, and **Folder Size (`du -sh`)**.
+- **7 Protocols + Built-in TFTP Server**:
+  - **SFTP & SCP** (`libssh2` bundled): Password, Private Key + Passphrase, SSH Agent, **SSH Jump Host (`ProxyJump`)**, **SSH Port Forwarding (`-L`/`-R`)**, **Network Device / Switch Mode** (Direct SCP GET bar, graceful fallback when POSIX `ls`/`pwd` is unavailable, `^H` Backspace, Legacy `ssh-rsa`/SHA-1 algorithms), SHA-256 `known_hosts` verification, Keep-Alive + 1-click Reconnect, `chmod`, `chown`, **Remote Archive (`.tar.gz`/`.zip` compress & extract)**, and **Folder Size (`du -sh`)**.
+  - **SSH Terminal** (Full-Window SSH Client): Dedicated always-dark interactive SSH client without file explorers — ideal for switches, routers, firewalls (HPE/Aruba, Cisco IOS, MikroTik, FortiGate), and CLI-only servers. Auto-focus, automatic `TIOCSWINSZ` resize, Jump Host & Tunnel badges, Snippets, and Font Zoom.
   - **FTP / FTPS** (`libcurl` bundled): Plain FTP, Explicit TLS (FTPES), Implicit TLS (FTPS), `MLSD` + `LIST`, byte-offset resume.
   - **WebDAV**: Native `URLSession` + `XMLParser` (HTTP/HTTPS).
   - **Amazon S3 & S3-Compatible**: Native `CryptoKit` AWS SigV4 (AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces) + **Copy Pre-signed URL** (1h / 24h / 7d).
   - **TFTP Client & Built-in TFTP Server**: Pure Swift UDP (`RFC 1350` + `RFC 2348` `blksize`/`tsize`), GET by filename, Drag & Drop PUT, Tftpd64-style server with LAN IP copy & path-traversal protection.
-- **Material Design 3 Dual-Pane Commander UI**:
-  - **Left**: Local macOS filesystem | **Right**: Remote server | **Bottom**: Always-dark native PTY terminal
-  - Interactive **Breadcrumbs** + **★ Favorite Folders** per host
+- **Material Design 3 Dual-Pane Commander & Full SSH UI**:
+  - **File Transfer Tabs**: Local macOS (left) | Remote server (right) | Always-dark native PTY terminal (bottom)
+  - **SSH Terminal Tabs**: Full-window always-dark SSH client with instant keyboard focus
+  - Interactive **Breadcrumbs** + **★ Favorite Folders** popover per host
   - Full column sorting (**Name**, **Size**, **Modified**, **Created**, **Owner**)
   - Inline filter & **Recursive Subfolder Search** (`⌘F`), **Quick Look for Local & Remote files (`⌘Y`)**, **Side-by-Side File Diff (Local vs Remote)**, **Auto / Light / Dark** appearance
 - **Multi-Tab Sessions, Importer & Native PTY Terminal**:
-  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, **Session Restore** on launch, double-click host to connect
+  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, **Sort Hosts (`A–Z` / `Recent`)**, **Session Restore** on launch, double-click host to connect, and **Close Session Confirmation** on active tab close, Disconnect, and Quit (`⌘Q`)
   - **Session Importer (`⌥⌘I`) & Exporter**: Import with preview & duplicate detection from **Termius** (CSV / SSH Config / JSON), **WinSCP** (`.ini`), **FileZilla** (`sitemanager.xml`), **Cyberduck** (`.duck` & auto-detect), **OpenSSH Config**, **CSV**, and **NiscalaSCP JSON** — plus export to **JSON** or **OpenSSH Config**
-  - **Single Sign-On** into both SFTP/SCP and the bottom SSH terminal (`forkpty` controlling PTY with `Ctrl+C`, `Tab`, ANSI colors, blinking cursor, **Follow Dir**, **Command Snippets**, **Font Zoom `⌘+`/`⌘-`/`⌘0`**, and 2D VT100 alternate screen for `vim`/`nano`/`htop`)
+  - **Single Sign-On** into both SFTP/SCP/SSH and the embedded terminal (`forkpty` controlling PTY with `Ctrl+C`, `Tab`, ANSI colors, switch VT100 compatibility, blinking cursor, **Follow Dir**, **Command Snippets**, **Font Zoom `⌘+`/`⌘-`/`⌘0`**, and 2D VT100 alternate screen for `vim`/`nano`/`htop`)
   - Guaranteed SSH & PTY cleanup on tab close and app quit (`⌘Q`)
 - **Advanced Transfers, Password Managers & Auto-Updates**:
   - **Double-click** any Local or Remote file to **Edit / Preview** in your default macOS app (with automatic re-upload on save for remote files)
@@ -30,14 +32,18 @@ Native macOS dual-pane file transfer client & SSH terminal inspired by **WinSCP*
   - **Overwrite / Conflict Prompt** (Overwrite, Skip, Keep Both, Overwrite if Newer, Apply to All)
   - **Transfer Queue** with real-time Speed (`MB/s`), `ETA`, Pause/Resume (byte-offset resume on SFTP/FTP), Parallel Concurrency (`1x–4x`), and Bandwidth Limit
   - **Directory Synchronize** (diff preview), **Keep Remote Up to Date** (`⌥⌘U`)
-  - **External Password Managers + Encrypted Vault**: Fetch passwords dynamically at connect time (RAM-only) from **Bitwarden / Vaultwarden** (`rbw`/`bw`), **1Password** (`op` + Touch ID), **KeePassXC**, **macOS Keychain / Apple Passwords AutoFill**, **Unix `pass`**, or any **Custom Command** — or store locally in an **AES-256-GCM Encrypted Vault** (`0600`, zero Keychain popups)
+  - **External Password Managers + Encrypted Vault**: Fetch passwords dynamically at connect time (RAM-only) from **Bitwarden / Vaultwarden** (`rbw`/`bw`), **1Password** (`op` + Touch ID), **KeePassXC**, **macOS Keychain / Apple Passwords AutoFill**, **Unix `pass`**, or any **Custom Command** — or store locally in an **AES-256-GCM Encrypted Vault** (`0600`, zero Keychain popups) with auto-save on Connect
   - **In-App Help Center** (`⌘?`) and **Automatic GitHub Releases Updater** (SHA-256 verified)
 
 ## Screenshots
 
-| Dark Mode | Saved Sessions & Password Managers |
+| Dark Mode | Full-Window SSH Client |
 | :---: | :---: |
-| ![Dark Mode](docs/screenshots/main-dark.png) | ![Saved Sessions](docs/screenshots/connection-sheet.png) |
+| ![Dark Mode](docs/screenshots/main-dark.png) | ![Full-Window SSH Client](docs/screenshots/ssh-terminal-full.png) |
+
+| Saved Sessions, Groups & Password Managers | Side-by-Side File Diff |
+| :---: | :---: |
+| ![Saved Sessions](docs/screenshots/connection-sheet.png) | ![Side-by-Side Diff](docs/screenshots/file-diff.png) |
 
 | Session Importer (Termius, WinSCP, FileZilla, Cyberduck) | Built-in TFTP Server |
 | :---: | :---: |
@@ -80,7 +86,14 @@ open build/NiscalaSCP.app
 
 # Package .dmg, .zip, and SHA256SUMS.txt
 ./scripts/package_dmg.sh
+
+# Regenerate Retina screenshots in docs/screenshots/
+./scripts/capture_screenshots.sh
 ```
+
+## CI/CD
+
+GitHub Actions (`.github/workflows/release.yml`) runs the automated test suite on every push/PR to `main` and automatically builds, packages, and publishes `.dmg`, `.zip`, and `SHA256SUMS.txt` on every `v*` tag.
 
 ## License
 

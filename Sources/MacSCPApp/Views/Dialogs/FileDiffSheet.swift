@@ -105,6 +105,7 @@ struct FileDiffSheet: View {
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity)
             }
+            .frame(height: 32)
             .background(MaterialTheme.surfaceContainerHigh)
 
             Divider()
@@ -130,6 +131,7 @@ struct FileDiffSheet: View {
                 }
                 .frame(minWidth: 880)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor))
 
             Divider()

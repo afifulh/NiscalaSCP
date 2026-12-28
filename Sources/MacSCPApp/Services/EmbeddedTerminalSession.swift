@@ -39,6 +39,13 @@ public final class EmbeddedTerminalSession: Identifiable {
         transcriptData.removeAll(keepingCapacity: true)
     }
 
+    public func loadDemoTranscript(label: String, text: String) {
+        sessionLabel = label
+        isRunning = true
+        transcriptData = Data(text.utf8)
+        sessionVersion += 1
+    }
+
     public func startLocalShell(directory: String) {
         stop()
         sessionLabel = "Local Shell (zsh)"
