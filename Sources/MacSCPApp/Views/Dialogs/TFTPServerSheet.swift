@@ -31,7 +31,7 @@ struct TFTPServerSheet: View {
                             .frame(width: 8, height: 8)
                         Text(
                             appState.isTFTPServerRunning
-                                ? "Running on UDP port \(appState.tftpBoundPort)"
+                                ? "Running on UDP port \(String(appState.tftpBoundPort))"
                                 : "Stopped"
                         )
                         .font(.caption)
@@ -108,7 +108,7 @@ struct TFTPServerSheet: View {
                         Text("UDP Port")
                             .font(.caption.weight(.semibold))
                             .frame(width: 85, alignment: .leading)
-                        TextField("6969", value: $appState.tftpServerPort, format: .number)
+                        TextField("6969", value: $appState.tftpServerPort, format: .number.grouping(.never))
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 84)
                             .disabled(appState.isTFTPServerRunning)
@@ -141,7 +141,7 @@ struct TFTPServerSheet: View {
 
             Group {
                 if appState.tftpServerEvents.isEmpty {
-                    Text("No TFTP requests yet. Waiting for devices on UDP port \(appState.isTFTPServerRunning ? Int(appState.tftpBoundPort) : appState.tftpServerPort)…")
+                    Text("No TFTP requests yet. Waiting for devices on UDP port \(String(appState.isTFTPServerRunning ? Int(appState.tftpBoundPort) : appState.tftpServerPort))…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -168,7 +168,7 @@ struct MainWindowView: View {
                 } label: {
                     Label("TFTP Server", systemImage: appState.isTFTPServerRunning ? "antenna.radiowaves.left.and.right.circle.fill" : "antenna.radiowaves.left.and.right")
                 }
-                .help(appState.isTFTPServerRunning ? "TFTP Server Running (UDP :\(appState.tftpBoundPort))" : "Open Built-in TFTP Server")
+                .help(appState.isTFTPServerRunning ? "TFTP Server Running (UDP :\(String(appState.tftpBoundPort)))" : "Open Built-in TFTP Server")
 
                 Button {
                     appState.showSynchronizeSheet = true

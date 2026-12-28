@@ -215,7 +215,7 @@ struct ConnectionSheet: View {
                         Section("TFTP Server (UDP, No Authentication)") {
                             HStack {
                                 TextField("Host name or IP", text: $host)
-                                TextField("Port", value: $port, format: .number)
+                                TextField("Port", value: $port, format: .number.grouping(.never))
                                     .frame(width: 72)
                             }
                             Text("TFTP uses UDP (default port 69) with no login. Use Drag & Drop to PUT files or the GET bar to download by filename.")
@@ -226,7 +226,7 @@ struct ConnectionSheet: View {
                         Section("Server") {
                             HStack {
                                 TextField(protocolType == .webdav ? "Host or https:// URL" : "Host name", text: $host)
-                                TextField("Port", value: $port, format: .number)
+                                TextField("Port", value: $port, format: .number.grouping(.never))
                                     .frame(width: 72)
                             }
                             TextField("Username", text: $username)
