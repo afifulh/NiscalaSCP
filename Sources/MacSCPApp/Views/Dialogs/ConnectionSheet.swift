@@ -117,7 +117,18 @@ struct ConnectionSheet: View {
                                     }
                                     Spacer()
                                 }
+                                .contentShape(Rectangle())
                                 .tag(profile.id)
+                                .simultaneousGesture(
+                                    TapGesture(count: 2).onEnded {
+                                        let sec = appState.loadSecret(for: profile.id)
+                                        let openNewTab = appState.isConnected
+                                        dismiss()
+                                        Task {
+                                            await appState.connect(profile: profile, secret: sec, inNewTab: openNewTab)
+                                        }
+                                    }
+                                )
                                 .contextMenu {
                                     Button("Connect in New Tab") {
                                         let sec = appState.loadSecret(for: profile.id)
