@@ -26,9 +26,15 @@ struct MainWindowView: View {
                         )
                         Divider()
                         if appState.showLocalFilter {
-                            paneFilterBar(text: $appState.localFilterText) {
+                            paneFilterBar(
+                                text: $appState.localFilterText,
+                                recursive: $appState.localRecursiveSearch,
+                                onSearchSubmit: { appState.runLocalRecursiveSearch() }
+                            ) {
                                 appState.showLocalFilter = false
                                 appState.localFilterText = ""
+                                appState.localRecursiveSearch = false
+                                appState.localRecursiveResults = []
                             }
                             Divider()
                         }
@@ -50,11 +56,19 @@ struct MainWindowView: View {
                             onChmod: { appState.pendingChmodItem = (.local, $0) },
                             onChown: { appState.pendingChownItem = (.local, $0) },
                             onDelete: { appState.pendingDelete = (.local, $0) },
-                            onDropItems: { lines in
-                                handleDropOnLocal(lines)
+                            onDropItems: { lines, folderPath in
+                                handleDropOnLocal(lines, targetDir: folderPath)
                             },
-                            onDropFinderURLs: { urls in
-                                appState.copyFinderURLsToLocal(urls)
+                            onDropFinderURLs: { urls, folderPath in
+                                if let folderPath {
+                                    let prev = appState.localPath
+                                    appState.localPath = folderPath
+                                    appState.copyFinderURLsToLocal(urls)
+                                    appState.localPath = prev
+                                    appState.refreshLocal()
+                                } else {
+                                    appState.copyFinderURLsToLocal(urls)
+                                }
                                 return true
                             }
                         )
@@ -78,6 +92,9 @@ struct MainWindowView: View {
                             badge: appState.activeProfile?.protocolType.displayName,
                             path: $appState.remotePath,
                             canCreateFolder: appState.isConnected && appState.remoteCapabilities.contains(.folders),
+                            favorites: appState.currentRemoteFavorites,
+                            onToggleFavorite: appState.isConnected ? { appState.toggleFavoriteRemotePath() } : nil,
+                            onSelectFavorite: appState.isConnected ? { fav in Task { await appState.navigateRemote(to: fav) } } : nil,
                             onNewFolder: { appState.pendingNewFolderPane = .remote },
                             onActivate: { appState.activePane = .remote },
                             onSubmit: { path in Task { await appState.navigateRemote(to: path) } },
@@ -87,14 +104,38 @@ struct MainWindowView: View {
                         Divider()
 
                         if appState.isConnected {
+                            if appState.isConnectionLost {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "wifi.exclamationmark")
+                                        .foregroundStyle(.orange)
+                                    Text("SSH keep-alive detected a dropped connection.")
+                                        .font(.caption.weight(.medium))
+                                    Spacer()
+                                    Button("Reconnect") {
+                                        Task { await appState.reconnectActiveTab() }
+                                    }
+                                    .controlSize(.small)
+                                    .buttonStyle(.borderedProminent)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.orange.opacity(0.14))
+                                Divider()
+                            }
                             if appState.activeProfile?.protocolType == .tftp {
                                 tftpGetBar
                                 Divider()
                             }
                             if appState.showRemoteFilter {
-                                paneFilterBar(text: $appState.remoteFilterText) {
+                                paneFilterBar(
+                                    text: $appState.remoteFilterText,
+                                    recursive: $appState.remoteRecursiveSearch,
+                                    onSearchSubmit: { Task { await appState.runRemoteRecursiveSearch() } }
+                                ) {
                                     appState.showRemoteFilter = false
                                     appState.remoteFilterText = ""
+                                    appState.remoteRecursiveSearch = false
+                                    appState.remoteRecursiveResults = []
                                 }
                                 Divider()
                             }
@@ -226,6 +267,13 @@ struct MainWindowView: View {
                     .help("New NiscalaSCP update available!")
                 }
 
+                Button {
+                    appState.showHelpSheet = true
+                } label: {
+                    Label("Help", systemImage: "questionmark.circle")
+                }
+                .help("NiscalaSCP Help Center (⌘?)")
+
                 Menu {
                     ForEach(AppearanceMode.allCases) { mode in
                         Button {
@@ -256,6 +304,9 @@ struct MainWindowView: View {
         }
         .sheet(isPresented: $appState.showAboutSheet) {
             AboutSheet()
+        }
+        .sheet(isPresented: $appState.showHelpSheet) {
+            HelpSheet()
         }
         .sheet(isPresented: $appState.showTFTPServerSheet) {
             TFTPServerSheet(appState: appState)
@@ -391,14 +442,26 @@ struct MainWindowView: View {
         tftpGetFilename = ""
     }
 
-    private func paneFilterBar(text: Binding<String>, onClose: @escaping () -> Void) -> some View {
-        HStack(spacing: 6) {
+    private func paneFilterBar(
+        text: Binding<String>,
+        recursive: Binding<Bool>,
+        onSearchSubmit: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextField("Filter files…", text: text)
                 .textFieldStyle(.plain)
                 .font(.callout)
+                .onSubmit(onSearchSubmit)
+            Toggle("Subfolders", isOn: recursive)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .onChange(of: recursive.wrappedValue) { _, _ in
+                    onSearchSubmit()
+                }
             Button(action: onClose) {
                 Image(systemName: "xmark.circle.fill")
                     .font(.caption)
@@ -433,11 +496,11 @@ struct MainWindowView: View {
             onChmod: { appState.pendingChmodItem = (.remote, $0) },
             onChown: { appState.pendingChownItem = (.remote, $0) },
             onDelete: { appState.pendingDelete = (.remote, $0) },
-            onDropItems: { lines in
-                handleDropOnRemote(lines)
+            onDropItems: { lines, folderPath in
+                handleDropOnRemote(lines, targetDir: folderPath)
             },
-            onDropFinderURLs: { urls in
-                appState.uploadLocalURLs(urls)
+            onDropFinderURLs: { urls, folderPath in
+                appState.uploadLocalURLs(urls, toRemoteDir: folderPath)
                 return true
             }
         )
@@ -472,22 +535,22 @@ struct MainWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func handleDropOnRemote(_ lines: [String]) -> Bool {
+    private func handleDropOnRemote(_ lines: [String], targetDir: String?) -> Bool {
         guard let first = lines.first, first.hasPrefix("LOCAL:") else { return false }
         var paths = lines
         paths[0] = String(first.dropFirst("LOCAL:".count))
         let urls = paths.map { URL(fileURLWithPath: $0) }
-        appState.uploadLocalURLs(urls)
+        appState.uploadLocalURLs(urls, toRemoteDir: targetDir)
         return true
     }
 
-    private func handleDropOnLocal(_ lines: [String]) -> Bool {
+    private func handleDropOnLocal(_ lines: [String], targetDir: String?) -> Bool {
         guard let first = lines.first, first.hasPrefix("REMOTE:") else { return false }
         var paths = lines
         paths[0] = String(first.dropFirst("REMOTE:".count))
         let entries = appState.remoteEntries.filter { paths.contains($0.path) }
         guard !entries.isEmpty else { return false }
-        appState.downloadRemoteEntries(entries)
+        appState.downloadRemoteEntries(entries, toLocalDir: targetDir)
         return true
     }
 }

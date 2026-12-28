@@ -1,4 +1,5 @@
 import AppKit
+import MacSCPCore
 import SwiftUI
 
 struct NativeTerminalView: NSViewRepresentable {
@@ -100,6 +101,13 @@ final class TerminalNSTextView: NSTextView {
     private var isTerminalFocused = false
     private var cursorBlinkOn = true
     private var blinkTimer: Timer?
+
+    // 2D VT100 Alternate Screen Buffer (vim, nano, htop, less)
+    private var isAlternateScreen = false
+    private var altScreen = VT100ScreenBuffer(rows: 24, cols: 120)
+    private var savedNormalTranscript: NSAttributedString?
+    private var savedNormalCursorLocation: Int = 0
+    private var savedNormalLineStart: Int = 0
 
     override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: container)
@@ -264,6 +272,7 @@ final class TerminalNSTextView: NSTextView {
         guard charWidth > 0, lineHeight > 0 else { return }
         let cols = UInt16(max(20, Int((visible.width - 16) / charWidth)))
         let rows = UInt16(max(4, Int((visible.height - 12) / lineHeight)))
+        altScreen.resize(rows: Int(rows), cols: Int(cols))
         onResizeGrid?(rows, cols)
     }
 
@@ -375,6 +384,9 @@ final class TerminalNSTextView: NSTextView {
         isBold = false
         inEscape = false
         inOSC = false
+        isAlternateScreen = false
+        savedNormalTranscript = nil
+        altScreen.clearAll()
         escapeBuffer.removeAll()
     }
 
@@ -388,7 +400,11 @@ final class TerminalNSTextView: NSTextView {
             guard !plainBuffer.isEmpty else { return }
             let text = String(decoding: plainBuffer, as: UTF8.self)
             plainBuffer.removeAll(keepingCapacity: true)
-            insertOrOverwrite(text, in: storage)
+            if isAlternateScreen {
+                for ch in text { altScreen.putCharacter(ch) }
+            } else {
+                insertOrOverwrite(text, in: storage)
+            }
         }
 
         for byte in data {
@@ -447,18 +463,28 @@ final class TerminalNSTextView: NSTextView {
                 flushPlain()
             case 0x08: // BS (Backspace)
                 flushPlain()
-                if cursorLocation > lineStartLocation {
+                if isAlternateScreen {
+                    altScreen.backspace()
+                } else if cursorLocation > lineStartLocation {
                     cursorLocation -= 1
                 }
             case 0x0D: // CR (Carriage Return)
                 flushPlain()
-                cursorLocation = lineStartLocation
+                if isAlternateScreen {
+                    altScreen.carriageReturn()
+                } else {
+                    cursorLocation = lineStartLocation
+                }
             case 0x0A: // LF (Newline)
                 flushPlain()
-                cursorLocation = storage.length
-                appendAttributed("\n", in: storage)
-                lineStartLocation = storage.length
-                cursorLocation = storage.length
+                if isAlternateScreen {
+                    altScreen.newLine()
+                } else {
+                    cursorLocation = storage.length
+                    appendAttributed("\n", in: storage)
+                    lineStartLocation = storage.length
+                    cursorLocation = storage.length
+                }
             default:
                 plainBuffer.append(byte)
             }
@@ -466,17 +492,26 @@ final class TerminalNSTextView: NSTextView {
 
         flushPlain()
 
-        // Cap scrollback to keep memory & rendering fast
-        let maxLen = 80_000
-        if storage.length > maxLen {
-            let trim = storage.length - maxLen
-            storage.deleteCharacters(in: NSRange(location: 0, length: trim))
-            lineStartLocation = max(0, lineStartLocation - trim)
-            cursorLocation = max(0, cursorLocation - trim)
+        if isAlternateScreen {
+            let rendered = altScreen.renderPlainText()
+            storage.setAttributedString(makeAttributed(rendered))
+            cursorLocation = min(altScreen.linearCursorOffset, storage.length)
+            lineStartLocation = 0
+        } else {
+            // Cap scrollback to keep memory & rendering fast
+            let maxLen = 80_000
+            if storage.length > maxLen {
+                let trim = storage.length - maxLen
+                storage.deleteCharacters(in: NSRange(location: 0, length: trim))
+                lineStartLocation = max(0, lineStartLocation - trim)
+                cursorLocation = max(0, cursorLocation - trim)
+            }
         }
 
         storage.endEditing()
-        scrollToEndOfDocument(nil)
+        if !isAlternateScreen {
+            scrollToEndOfDocument(nil)
+        }
         resetCursorBlink()
     }
 
@@ -510,7 +545,41 @@ final class TerminalNSTextView: NSTextView {
         guard seq.count >= 2 else { return }
         let cmd = seq.last!
         let paramsStr = String(seq.dropFirst().dropLast())
+
+        // Handle DEC Private Mode (?1049h / ?1049l / ?47h / ?47l) for Alternate Screen TUI
+        if paramsStr.hasPrefix("?") {
+            let decCodes = paramsStr.dropFirst().split(separator: ";").compactMap { Int($0) }
+            if cmd == "h", decCodes.contains(1049) || decCodes.contains(47) || decCodes.contains(1047) {
+                if !isAlternateScreen {
+                    savedNormalTranscript = NSAttributedString(attributedString: storage)
+                    savedNormalCursorLocation = cursorLocation
+                    savedNormalLineStart = lineStartLocation
+                    isAlternateScreen = true
+                    altScreen.clearAll()
+                }
+            } else if cmd == "l", decCodes.contains(1049) || decCodes.contains(47) || decCodes.contains(1047) {
+                if isAlternateScreen {
+                    isAlternateScreen = false
+                    if let saved = savedNormalTranscript {
+                        storage.setAttributedString(saved)
+                        cursorLocation = min(savedNormalCursorLocation, storage.length)
+                        lineStartLocation = min(savedNormalLineStart, storage.length)
+                        savedNormalTranscript = nil
+                    }
+                }
+            }
+            return
+        }
+
         let params = paramsStr.split(separator: ";").compactMap { Int($0) }
+        if isAlternateScreen {
+            if cmd == "m" {
+                applySGR(params.isEmpty ? [0] : params)
+            } else {
+                altScreen.applyCSI(command: cmd, params: params)
+            }
+            return
+        }
 
         switch cmd {
         case "m": // SGR (colors & bold)

@@ -36,6 +36,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var ftpTLSMode: FTPTLSMode
     public var useHTTPS: Bool
     public var allowInsecureCerts: Bool
+    public var favoriteRemotePaths: [String]
 
     public init(
         id: UUID = UUID(),
@@ -50,7 +51,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         initialLocalPath: String = NSHomeDirectory(),
         ftpTLSMode: FTPTLSMode = .explicit,
         useHTTPS: Bool = true,
-        allowInsecureCerts: Bool = false
+        allowInsecureCerts: Bool = false,
+        favoriteRemotePaths: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -65,12 +67,13 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.ftpTLSMode = ftpTLSMode
         self.useHTTPS = useHTTPS
         self.allowInsecureCerts = allowInsecureCerts
+        self.favoriteRemotePaths = favoriteRemotePaths
     }
 
-    // Backward-compatible decoder so existing profiles.json without `group` still load cleanly
+    // Backward-compatible decoder so existing profiles.json without `group` or `favoriteRemotePaths` still load cleanly
     private enum CodingKeys: String, CodingKey {
         case id, name, group, protocolType, host, port, username, authMethod
-        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts
+        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths
     }
 
     public init(from decoder: Decoder) throws {
@@ -88,6 +91,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.ftpTLSMode = try c.decodeIfPresent(FTPTLSMode.self, forKey: .ftpTLSMode) ?? .explicit
         self.useHTTPS = try c.decodeIfPresent(Bool.self, forKey: .useHTTPS) ?? true
         self.allowInsecureCerts = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureCerts) ?? false
+        self.favoriteRemotePaths = try c.decodeIfPresent([String].self, forKey: .favoriteRemotePaths) ?? []
     }
 
     public var normalizedGroup: String {

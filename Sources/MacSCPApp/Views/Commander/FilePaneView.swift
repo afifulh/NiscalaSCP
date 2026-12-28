@@ -28,13 +28,14 @@ struct FilePaneView: View {
     let onChmod: (FileEntry) -> Void
     let onChown: (FileEntry) -> Void
     let onDelete: ([FileEntry]) -> Void
-    let onDropItems: ([String]) -> Bool
-    let onDropFinderURLs: ([URL]) -> Bool
+    let onDropItems: ([String], String?) -> Bool
+    let onDropFinderURLs: ([URL], String?) -> Bool
 
     @State private var sortOrder: [KeyPathComparator<FileEntry>] = [
         KeyPathComparator(\FileEntry.name, order: .forward)
     ]
     @State private var isDropTargeted = false
+    @State private var hoveredDropFolderID: String?
 
     private var sortedEntries: [FileEntry] {
         entries.sorted { lhs, rhs in
@@ -65,10 +66,28 @@ struct FilePaneView: View {
                             .truncationMode(.middle)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 1)
+                    .background(
+                        hoveredDropFolderID == entry.id
+                            ? MaterialTheme.primary.opacity(0.20)
+                            : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 4)
+                    )
                     .contentShape(Rectangle())
                     .onDrag {
                         let payload = dragPayload(for: entry)
                         return NSItemProvider(object: payload as NSString)
+                    }
+                    .onDrop(of: [.fileURL, .plainText], isTargeted: Binding(
+                        get: { hoveredDropFolderID == entry.id },
+                        set: { targeted in
+                            if entry.isDirectory {
+                                hoveredDropFolderID = targeted ? entry.id : (hoveredDropFolderID == entry.id ? nil : hoveredDropFolderID)
+                            }
+                        }
+                    )) { providers in
+                        guard entry.isDirectory else { return false }
+                        return handleDrop(providers, targetFolder: entry.path)
                     }
                 }
                 .width(min: 170, ideal: 240)
@@ -176,7 +195,7 @@ struct FilePaneView: View {
                 }
             }
             .onDrop(of: [.fileURL, .plainText], isTargeted: $isDropTargeted) { providers in
-                handleDrop(providers)
+                handleDrop(providers, targetFolder: nil)
             }
 
             if isDropTargeted {
@@ -234,7 +253,7 @@ struct FilePaneView: View {
         return prefix + entry.path
     }
 
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+    private func handleDrop(_ providers: [NSItemProvider], targetFolder: String?) -> Bool {
         var handled = false
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -242,11 +261,11 @@ struct FilePaneView: View {
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                     if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                         Task { @MainActor in
-                            _ = onDropFinderURLs([url])
+                            _ = onDropFinderURLs([url], targetFolder)
                         }
                     } else if let url = item as? URL {
                         Task { @MainActor in
-                            _ = onDropFinderURLs([url])
+                            _ = onDropFinderURLs([url], targetFolder)
                         }
                     }
                 }
@@ -264,7 +283,7 @@ struct FilePaneView: View {
                     guard let text else { return }
                     Task { @MainActor in
                         let lines = text.split(separator: "\n").map(String.init)
-                        _ = onDropItems(lines)
+                        _ = onDropItems(lines, targetFolder)
                     }
                 }
             }

@@ -151,6 +151,15 @@ public actor FTPClient: RemoteFileSystem {
         remotePath: String,
         onProgress: @escaping @Sendable (TransferProgress) -> Void
     ) async throws {
+        try await upload(localURL: localURL, remotePath: remotePath, resumeOffset: 0, onProgress: onProgress)
+    }
+
+    public func upload(
+        localURL: URL,
+        remotePath: String,
+        resumeOffset: Int64,
+        onProgress: @escaping @Sendable (TransferProgress) -> Void
+    ) async throws {
         guard isConnected else { throw MacSCPError.notConnected }
         let normalized = PathUtilities.normalizeRemotePath(remotePath)
 
@@ -159,16 +168,29 @@ public actor FTPClient: RemoteFileSystem {
         let localHandle = try FileHandle(forReadingFrom: localURL)
         defer { try? localHandle.close() }
 
+        let safeOffset = max(0, min(resumeOffset, totalBytes))
+        if safeOffset > 0 {
+            try localHandle.seek(toOffset: UInt64(safeOffset))
+        }
+
         guard let curl = makeCurlHandle(remotePath: normalized) else {
             throw MacSCPError.operationFailed(operation: "FTP Upload", message: "Failed to create curl handle")
         }
         defer { macscp_curl_cleanup(curl) }
 
         let readCtx = CurlFileReadContext(handle: localHandle)
-        let progCtx = CurlProgressContext(isUpload: true, totalOverride: totalBytes, onProgress: onProgress)
+        let startTime = Date()
+        let progCtx = CurlProgressContext(isUpload: true, totalOverride: totalBytes - safeOffset) { p in
+            let elapsed = max(0.05, Date().timeIntervalSince(startTime))
+            let speed = Double(p.bytesTransferred) / elapsed
+            onProgress(TransferProgress(bytesTransferred: safeOffset + p.bytesTransferred, totalBytes: totalBytes, bytesPerSecond: speed))
+        }
 
         _ = macscp_curl_setopt_long(curl, CURLOPT_UPLOAD, 1)
-        _ = macscp_curl_setopt_int64(curl, CURLOPT_INFILESIZE_LARGE, totalBytes)
+        if safeOffset > 0 {
+            _ = macscp_curl_setopt_long(curl, CURLOPT_APPEND, 1)
+        }
+        _ = macscp_curl_setopt_int64(curl, CURLOPT_INFILESIZE_LARGE, totalBytes - safeOffset)
         _ = macscp_curl_setopt_read_cb(curl, curlReadFromFile, Unmanaged.passUnretained(readCtx).toOpaque())
         _ = macscp_curl_setopt_xferinfo_cb(curl, curlProgressCallback, Unmanaged.passUnretained(progCtx).toOpaque())
 
@@ -184,12 +206,27 @@ public actor FTPClient: RemoteFileSystem {
         localURL: URL,
         onProgress: @escaping @Sendable (TransferProgress) -> Void
     ) async throws {
+        try await download(remotePath: remotePath, localURL: localURL, resumeOffset: 0, onProgress: onProgress)
+    }
+
+    public func download(
+        remotePath: String,
+        localURL: URL,
+        resumeOffset: Int64,
+        onProgress: @escaping @Sendable (TransferProgress) -> Void
+    ) async throws {
         guard isConnected else { throw MacSCPError.notConnected }
         let normalized = PathUtilities.normalizeRemotePath(remotePath)
 
-        FileManager.default.createFile(atPath: localURL.path, contents: nil)
+        let safeOffset = (resumeOffset > 0 && FileManager.default.fileExists(atPath: localURL.path)) ? resumeOffset : 0
+        if safeOffset == 0 {
+            FileManager.default.createFile(atPath: localURL.path, contents: nil)
+        }
         let localHandle = try FileHandle(forWritingTo: localURL)
         defer { try? localHandle.close() }
+        if safeOffset > 0 {
+            try localHandle.seek(toOffset: UInt64(safeOffset))
+        }
 
         guard let curl = makeCurlHandle(remotePath: normalized) else {
             throw MacSCPError.operationFailed(operation: "FTP Download", message: "Failed to create curl handle")
@@ -197,8 +234,17 @@ public actor FTPClient: RemoteFileSystem {
         defer { macscp_curl_cleanup(curl) }
 
         let writeCtx = CurlFileWriteContext(handle: localHandle)
-        let progCtx = CurlProgressContext(isUpload: false, onProgress: onProgress)
+        let startTime = Date()
+        let progCtx = CurlProgressContext(isUpload: false) { p in
+            let elapsed = max(0.05, Date().timeIntervalSince(startTime))
+            let speed = Double(p.bytesTransferred) / elapsed
+            let total = p.totalBytes > 0 ? safeOffset + p.totalBytes : 0
+            onProgress(TransferProgress(bytesTransferred: safeOffset + p.bytesTransferred, totalBytes: total, bytesPerSecond: speed))
+        }
 
+        if safeOffset > 0 {
+            _ = macscp_curl_setopt_int64(curl, CURLOPT_RESUME_FROM_LARGE, safeOffset)
+        }
         _ = macscp_curl_setopt_write_cb(curl, curlWriteToFile, Unmanaged.passUnretained(writeCtx).toOpaque())
         _ = macscp_curl_setopt_xferinfo_cb(curl, curlProgressCallback, Unmanaged.passUnretained(progCtx).toOpaque())
 

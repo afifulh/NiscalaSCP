@@ -46,6 +46,10 @@ public actor SFTPClient: RemoteFileSystem {
         ssh.disconnect()
     }
 
+    public func sendKeepAlive() async -> Bool {
+        ssh.sendKeepAlive()
+    }
+
     public func listDirectory(at path: String) async throws -> [FileEntry] {
         guard let handle = sftp else { throw MacSCPError.notConnected }
         let normalized = PathUtilities.normalizeRemotePath(path)
@@ -115,6 +119,15 @@ public actor SFTPClient: RemoteFileSystem {
         remotePath: String,
         onProgress: @escaping @Sendable (TransferProgress) -> Void
     ) async throws {
+        try await upload(localURL: localURL, remotePath: remotePath, resumeOffset: 0, onProgress: onProgress)
+    }
+
+    public func upload(
+        localURL: URL,
+        remotePath: String,
+        resumeOffset: Int64,
+        onProgress: @escaping @Sendable (TransferProgress) -> Void
+    ) async throws {
         guard let handle = sftp else { throw MacSCPError.notConnected }
         let normalized = PathUtilities.normalizeRemotePath(remotePath)
 
@@ -123,7 +136,19 @@ public actor SFTPClient: RemoteFileSystem {
         let localHandle = try FileHandle(forReadingFrom: localURL)
         defer { try? localHandle.close() }
 
-        guard let remoteHandle = macscp_sftp_open_write(handle, normalized, 0o644) else {
+        let safeOffset = max(0, min(resumeOffset, totalBytes))
+        let remoteHandle: OpaquePointer?
+        if safeOffset > 0 {
+            try localHandle.seek(toOffset: UInt64(safeOffset))
+            remoteHandle = macscp_sftp_open_resume_write(handle, normalized, 0o644)
+            if let remoteHandle {
+                macscp_sftp_seek64(remoteHandle, UInt64(safeOffset))
+            }
+        } else {
+            remoteHandle = macscp_sftp_open_write(handle, normalized, 0o644)
+        }
+
+        guard let remoteHandle else {
             throw MacSCPError.operationFailed(
                 operation: "Upload",
                 message: sftpErrorMessage(handle, fallback: "Cannot open remote file \(normalized) for writing")
@@ -132,8 +157,9 @@ public actor SFTPClient: RemoteFileSystem {
         defer { _ = macscp_sftp_close(remoteHandle) }
 
         let chunkSize = 65536
-        var sent: Int64 = 0
-        onProgress(TransferProgress(bytesTransferred: 0, totalBytes: totalBytes))
+        var sent: Int64 = safeOffset
+        let startTime = Date()
+        onProgress(TransferProgress(bytesTransferred: sent, totalBytes: totalBytes, bytesPerSecond: 0))
 
         while true {
             try Task.checkCancellation()
@@ -155,13 +181,24 @@ public actor SFTPClient: RemoteFileSystem {
                 }
             }
             sent += Int64(chunk.count)
-            onProgress(TransferProgress(bytesTransferred: sent, totalBytes: totalBytes))
+            let elapsed = max(0.05, Date().timeIntervalSince(startTime))
+            let speed = Double(sent - safeOffset) / elapsed
+            onProgress(TransferProgress(bytesTransferred: sent, totalBytes: totalBytes, bytesPerSecond: speed))
         }
     }
 
     public func download(
         remotePath: String,
         localURL: URL,
+        onProgress: @escaping @Sendable (TransferProgress) -> Void
+    ) async throws {
+        try await download(remotePath: remotePath, localURL: localURL, resumeOffset: 0, onProgress: onProgress)
+    }
+
+    public func download(
+        remotePath: String,
+        localURL: URL,
+        resumeOffset: Int64,
         onProgress: @escaping @Sendable (TransferProgress) -> Void
     ) async throws {
         guard let handle = sftp else { throw MacSCPError.notConnected }
@@ -181,13 +218,22 @@ public actor SFTPClient: RemoteFileSystem {
         }
         defer { _ = macscp_sftp_close(remoteHandle) }
 
-        FileManager.default.createFile(atPath: localURL.path, contents: nil)
+        let safeOffset = (resumeOffset > 0 && FileManager.default.fileExists(atPath: localURL.path)) ? resumeOffset : 0
+        if safeOffset == 0 {
+            FileManager.default.createFile(atPath: localURL.path, contents: nil)
+        }
         let localHandle = try FileHandle(forWritingTo: localURL)
         defer { try? localHandle.close() }
 
+        if safeOffset > 0 {
+            try localHandle.seek(toOffset: UInt64(safeOffset))
+            macscp_sftp_seek64(remoteHandle, UInt64(safeOffset))
+        }
+
         var buffer = [CChar](repeating: 0, count: 65536)
-        var received: Int64 = 0
-        onProgress(TransferProgress(bytesTransferred: 0, totalBytes: totalBytes))
+        var received: Int64 = safeOffset
+        let startTime = Date()
+        onProgress(TransferProgress(bytesTransferred: received, totalBytes: totalBytes, bytesPerSecond: 0))
 
         while true {
             try Task.checkCancellation()
@@ -205,7 +251,9 @@ public actor SFTPClient: RemoteFileSystem {
             }
             try localHandle.write(contentsOf: data)
             received += Int64(n)
-            onProgress(TransferProgress(bytesTransferred: received, totalBytes: totalBytes))
+            let elapsed = max(0.05, Date().timeIntervalSince(startTime))
+            let speed = Double(received - safeOffset) / elapsed
+            onProgress(TransferProgress(bytesTransferred: received, totalBytes: totalBytes, bytesPerSecond: speed))
         }
     }
 

@@ -139,11 +139,21 @@ struct BottomPanelView: View {
 
                                 if item.status == .running {
                                     ProgressView(value: item.progress.fractionCompleted)
-                                        .frame(width: 110)
+                                        .frame(width: 100)
                                     Text("\(Int(item.progress.fractionCompleted * 100))%")
                                         .font(.caption2)
                                         .monospacedDigit()
                                         .frame(width: 34, alignment: .trailing)
+                                    if !item.progress.formattedSpeed.isEmpty {
+                                        Text(
+                                            item.progress.formattedETA.isEmpty
+                                                ? item.progress.formattedSpeed
+                                                : "\(item.progress.formattedSpeed) • \(item.progress.formattedETA)"
+                                        )
+                                        .font(.caption2)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                    }
                                     Button("Pause") {
                                         appState.pauseTransferItem(id: item.id)
                                     }
@@ -238,11 +248,21 @@ struct TransferStatusBar: View {
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
                 ProgressView(value: running.progress.fractionCompleted)
-                    .frame(width: 150)
+                    .frame(width: 140)
                 Text("\(Int(running.progress.fractionCompleted * 100))%")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                if !running.progress.formattedSpeed.isEmpty {
+                    Text(
+                        running.progress.formattedETA.isEmpty
+                            ? running.progress.formattedSpeed
+                            : "\(running.progress.formattedSpeed) • ETA \(running.progress.formattedETA)"
+                    )
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                }
                 Button("Cancel") {
                     appState.cancelTransferItem(id: running.id)
                 }

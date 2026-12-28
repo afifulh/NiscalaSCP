@@ -35,6 +35,14 @@ final class SSHSession {
         }
 
         try authenticate(session: sess, profile: profile, credentials: credentials)
+        // Enable SSH keep-alive every 30 seconds to prevent idle disconnects
+        macscp_ssh_keepalive_config(sess, 1, 30)
+    }
+
+    func sendKeepAlive() -> Bool {
+        guard let sess = session else { return false }
+        var secondsToNext: Int32 = 0
+        return macscp_ssh_keepalive_send(sess, &secondsToNext) == 0
     }
 
     func disconnect() {

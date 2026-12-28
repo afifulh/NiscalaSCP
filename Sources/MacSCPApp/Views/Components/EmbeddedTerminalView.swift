@@ -17,6 +17,24 @@ struct EmbeddedTerminalView: View {
 
                 Spacer()
 
+                if appState.canOpenSSHTerminal {
+                    Button {
+                        appState.autoFollowRemoteDir.toggle()
+                    } label: {
+                        Label("Follow Dir", systemImage: appState.autoFollowRemoteDir ? "link.circle.fill" : "link.circle")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                appState.autoFollowRemoteDir ? Color.green.opacity(0.25) : Color.white.opacity(0.08),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(appState.autoFollowRemoteDir ? Color.green : Color.white.opacity(0.85))
+                    .help("Automatically cd terminal when navigating Remote folders")
+                }
+
                 Button {
                     if appState.canOpenSSHTerminal && appState.terminal.sessionLabel.hasPrefix("SSH:") {
                         appState.terminal.changeDirectory(appState.remotePath)

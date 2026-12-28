@@ -82,19 +82,25 @@ public final class AppState {
     public var localSelection: Set<String> = []
     public var localLoading = false
 
-    // Inline Pane Filters (⌘F)
+    // Inline Pane Filters (⌘F) & Recursive Search
     public var showLocalFilter = false
     public var localFilterText = ""
+    public var localRecursiveSearch = false
+    public var localRecursiveResults: [FileEntry] = []
     public var showRemoteFilter = false
     public var remoteFilterText = ""
+    public var remoteRecursiveSearch = false
+    public var remoteRecursiveResults: [FileEntry] = []
 
     // UI State
     public var activePane: ActivePane = .local
     public var showHiddenFiles = false
+    public var autoFollowRemoteDir = false
     public var showConnectionSheet = false
     public var showSynchronizeSheet = false
     public var showUpdateSheet = false
     public var showAboutSheet = false
+    public var showHelpSheet = false
     public var showTFTPServerSheet = false
     public var showBottomDrawer = true
     public var bottomDrawerTab: BottomDrawerTab = .terminal
@@ -158,6 +164,7 @@ public final class AppState {
     public var activeProfile: ConnectionProfile? { activeTab.profile }
     public var isConnected: Bool { activeTab.isConnected }
     public var isConnecting: Bool { activeTab.isConnecting }
+    public var isConnectionLost: Bool { activeTab.connectionLost }
     public var remoteCapabilities: ProtocolCapabilities { activeTab.remoteCapabilities }
     public var remotePath: String {
         get { activeTab.remotePath }
@@ -177,13 +184,100 @@ public final class AppState {
     public var filteredLocalEntries: [FileEntry] {
         let q = localFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return localEntries }
+        if localRecursiveSearch {
+            return localRecursiveResults
+        }
         return localEntries.filter { $0.name.lowercased().contains(q) }
     }
 
     public var filteredRemoteEntries: [FileEntry] {
         let q = remoteFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return remoteEntries }
+        if remoteRecursiveSearch {
+            return remoteRecursiveResults
+        }
         return remoteEntries.filter { $0.name.lowercased().contains(q) }
+    }
+
+    public func runLocalRecursiveSearch() {
+        let q = localFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard localRecursiveSearch, !q.isEmpty else {
+            localRecursiveResults = []
+            return
+        }
+        let rootURL = URL(fileURLWithPath: localPath, isDirectory: true)
+        let includeHidden = showHiddenFiles
+        var matches: [FileEntry] = []
+        if let enumerator = FileManager.default.enumerator(
+            at: rootURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey],
+            options: includeHidden ? [] : [.skipsHiddenFiles]
+        ) {
+            for case let url as URL in enumerator {
+                if url.lastPathComponent.lowercased().contains(q) {
+                    let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey])
+                    matches.append(FileEntry(
+                        name: url.path.replacingOccurrences(of: localPath + "/", with: ""),
+                        path: url.path,
+                        isDirectory: vals?.isDirectory ?? false,
+                        size: Int64(vals?.fileSize ?? 0),
+                        modifiedDate: vals?.contentModificationDate,
+                        createdDate: vals?.creationDate
+                    ))
+                    if matches.count >= 250 { break }
+                }
+            }
+        }
+        localRecursiveResults = matches
+    }
+
+    public func runRemoteRecursiveSearch() async {
+        let q = remoteFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let tab = activeTab
+        guard remoteRecursiveSearch, !q.isEmpty, let client = tab.client, tab.isConnected else {
+            remoteRecursiveResults = []
+            return
+        }
+        var results: [FileEntry] = []
+        var queue: [(path: String, depth: Int)] = [(tab.remotePath, 0)]
+        while !queue.isEmpty && results.count < 200 {
+            let (dir, depth) = queue.removeFirst()
+            guard let items = try? await client.listDirectory(at: dir) else { continue }
+            for item in items {
+                if !showHiddenFiles && item.isHidden { continue }
+                if item.name.lowercased().contains(q) {
+                    results.append(item)
+                }
+                if item.isDirectory && depth < 3 {
+                    queue.append((item.path, depth + 1))
+                }
+            }
+        }
+        remoteRecursiveResults = results
+    }
+
+    public var currentRemoteFavorites: [String] {
+        activeTab.profile?.favoriteRemotePaths ?? []
+    }
+
+    public func toggleFavoriteRemotePath() {
+        guard var profile = activeTab.profile else { return }
+        let path = PathUtilities.normalizeRemotePath(activeTab.remotePath)
+        if let idx = profile.favoriteRemotePaths.firstIndex(of: path) {
+            profile.favoriteRemotePaths.remove(at: idx)
+        } else {
+            profile.favoriteRemotePaths.append(path)
+        }
+        activeTab.profile = profile
+        if profiles.contains(where: { $0.id == profile.id }) {
+            saveProfile(profile, secret: nil)
+        }
+    }
+
+    public func reconnectActiveTab() async {
+        guard let profile = activeTab.profile else { return }
+        let secret = activeTab.activeSecret
+        await connect(profile: profile, secret: secret, inNewTab: false, skipHostKeyCheck: true)
     }
 
     public func checkForUpdatesOnLaunch() {
@@ -395,7 +489,9 @@ public final class AppState {
             targetTab.remoteCapabilities = client.capabilities
             targetTab.isConnected = true
             targetTab.isConnecting = false
+            targetTab.connectionLost = false
             targetTab.remotePath = await client.currentDirectory
+            targetTab.startKeepAlive()
 
             if !profile.initialLocalPath.isEmpty,
                FileManager.default.fileExists(atPath: profile.initialLocalPath) {
@@ -614,6 +710,9 @@ public final class AppState {
     public func navigateRemote(to path: String) async {
         activeTab.remotePath = PathUtilities.normalizeRemotePath(path)
         await refreshRemote(for: activeTab)
+        if autoFollowRemoteDir && canOpenSSHTerminal && activeTab.terminal.sessionLabel.hasPrefix("SSH:") {
+            activeTab.terminal.changeDirectory(activeTab.remotePath)
+        }
     }
 
     public func navigateRemoteUp() async {
@@ -822,6 +921,7 @@ public final class AppState {
     public func pauseTransferItem(id: UUID) {
         guard let idx = transferQueue.firstIndex(where: { $0.id == id }) else { return }
         if transferQueue[idx].status == .running {
+            transferQueue[idx].resumeOffset = transferQueue[idx].progress.bytesTransferred
             runningTasks[id]?.cancel()
             runningTasks.removeValue(forKey: id)
             transferQueue[idx].status = .paused
@@ -950,8 +1050,8 @@ public final class AppState {
         if item.isDirectory {
             try await uploadDirectoryRecursive(client: client, localURL: item.localURL, remotePath: item.remotePath, itemID: itemID, limitKBps: limitKBps, startTime: startTime)
         } else {
-            log("Uploading \(item.fileName) -> \(item.remotePath)")
-            try await client.upload(localURL: item.localURL, remotePath: item.remotePath) { progress in
+            log("Uploading \(item.fileName) -> \(item.remotePath)" + (item.resumeOffset > 0 ? " (resuming from \(item.resumeOffset) B)" : ""))
+            try await client.upload(localURL: item.localURL, remotePath: item.remotePath, resumeOffset: item.resumeOffset) { progress in
                 if limitKBps > 0 {
                     let bps = Double(limitKBps) * 1024.0
                     let expected = Double(progress.bytesTransferred) / bps
@@ -1002,8 +1102,8 @@ public final class AppState {
         if item.isDirectory {
             try await downloadDirectoryRecursive(client: client, remotePath: item.remotePath, localURL: item.localURL, itemID: itemID)
         } else {
-            log("Downloading \(item.remotePath) -> \(item.localURL.path)")
-            try await client.download(remotePath: item.remotePath, localURL: item.localURL) { progress in
+            log("Downloading \(item.remotePath) -> \(item.localURL.path)" + (item.resumeOffset > 0 ? " (resuming from \(item.resumeOffset) B)" : ""))
+            try await client.download(remotePath: item.remotePath, localURL: item.localURL, resumeOffset: item.resumeOffset) { progress in
                 if limitKBps > 0 {
                     let bps = Double(limitKBps) * 1024.0
                     let expected = Double(progress.bytesTransferred) / bps

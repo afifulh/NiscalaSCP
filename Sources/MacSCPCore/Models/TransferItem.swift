@@ -41,6 +41,7 @@ public struct TransferItem: Identifiable, Sendable {
     public let isDirectory: Bool
     public var status: TransferStatus
     public var progress: TransferProgress
+    public var resumeOffset: Int64
     public let createdAt: Date
 
     public init(
@@ -52,6 +53,7 @@ public struct TransferItem: Identifiable, Sendable {
         isDirectory: Bool = false,
         status: TransferStatus = .queued,
         progress: TransferProgress = TransferProgress(bytesTransferred: 0, totalBytes: 0),
+        resumeOffset: Int64 = 0,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -62,6 +64,7 @@ public struct TransferItem: Identifiable, Sendable {
         self.isDirectory = isDirectory
         self.status = status
         self.progress = progress
+        self.resumeOffset = resumeOffset
         self.createdAt = createdAt
     }
 }

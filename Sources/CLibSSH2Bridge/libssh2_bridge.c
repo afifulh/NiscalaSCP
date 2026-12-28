@@ -44,6 +44,14 @@ const char *macscp_ssh_hostkey_type_name(LIBSSH2_SESSION *session) {
     }
 }
 
+void macscp_ssh_keepalive_config(LIBSSH2_SESSION *session, int want_reply, unsigned interval) {
+    libssh2_keepalive_config(session, want_reply, interval);
+}
+
+int macscp_ssh_keepalive_send(LIBSSH2_SESSION *session, int *seconds_to_next) {
+    return libssh2_keepalive_send(session, seconds_to_next);
+}
+
 int macscp_ssh_auth_password(LIBSSH2_SESSION *session, const char *username, const char *password) {
     return libssh2_userauth_password(session, username, password);
 }
@@ -137,6 +145,19 @@ LIBSSH2_SFTP_HANDLE *macscp_sftp_open_write(LIBSSH2_SFTP *sftp, const char *path
         LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_TRUNC,
         mode
     );
+}
+
+LIBSSH2_SFTP_HANDLE *macscp_sftp_open_resume_write(LIBSSH2_SFTP *sftp, const char *path, long mode) {
+    return libssh2_sftp_open(
+        sftp,
+        path,
+        LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT,
+        mode
+    );
+}
+
+void macscp_sftp_seek64(LIBSSH2_SFTP_HANDLE *handle, uint64_t offset) {
+    libssh2_sftp_seek64(handle, (libssh2_uint64_t)offset);
 }
 
 ssize_t macscp_sftp_read(LIBSSH2_SFTP_HANDLE *handle, char *buffer, size_t buffer_maxlen) {

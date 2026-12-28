@@ -6,6 +6,15 @@ final class NiscalaSCPAppDelegate: NSObject, NSApplicationDelegate {
     weak var appState: AppState?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Headless screenshot export mode: `NiscalaSCP --capture-screenshots <dir>`
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--capture-screenshots"), idx + 1 < args.count {
+            let dir = args[idx + 1]
+            NSApp.setActivationPolicy(.accessory)
+            ScreenshotExporter.exportAll(to: dir)
+            exit(0)
+        }
+
         NSApp.setActivationPolicy(.regular)
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
@@ -52,6 +61,13 @@ struct NiscalaSCPApplication: App {
                     appState.showUpdateSheet = true
                     Task { await appState.updater.checkForUpdates(silent: false) }
                 }
+            }
+
+            CommandGroup(replacing: .help) {
+                Button("NiscalaSCP Help") {
+                    appState.showHelpSheet = true
+                }
+                .keyboardShortcut("?", modifiers: .command)
             }
 
             CommandGroup(replacing: .newItem) {

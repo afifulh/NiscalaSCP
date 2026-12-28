@@ -11,6 +11,7 @@ public final class RemoteSessionTab: Identifiable {
     public var profile: ConnectionProfile?
     public var isConnected = false
     public var isConnecting = false
+    public var connectionLost = false
     public var remoteCapabilities: ProtocolCapabilities = []
 
     // Remote directory state
@@ -27,6 +28,7 @@ public final class RemoteSessionTab: Identifiable {
 
     public var client: (any RemoteFileSystem)?
     public var activeSecret: String = ""
+    private var keepAliveTask: Task<Void, Never>?
 
     public init() {}
 
@@ -50,7 +52,29 @@ public final class RemoteSessionTab: Identifiable {
         remoteEntries.filter { remoteSelection.contains($0.id) }
     }
 
+    public func startKeepAlive() {
+        stopKeepAlive()
+        guard let client, profile?.protocolType == .sftp || profile?.protocolType == .scp else { return }
+        keepAliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self, self.isConnected, !Task.isCancelled else { break }
+                let alive = await client.sendKeepAlive()
+                if !alive {
+                    self.connectionLost = true
+                    break
+                }
+            }
+        }
+    }
+
+    public func stopKeepAlive() {
+        keepAliveTask?.cancel()
+        keepAliveTask = nil
+    }
+
     public func disconnect(restartLocalTerminalAt localPath: String? = nil) async {
+        stopKeepAlive()
         if isSyncWatching {
             syncWatcher.stop()
             isSyncWatching = false
@@ -64,6 +88,7 @@ public final class RemoteSessionTab: Identifiable {
         self.activeSecret = ""
         self.isConnected = false
         self.isConnecting = false
+        self.connectionLost = false
         self.remoteCapabilities = []
         self.remoteEntries = []
         self.remoteSelection = []
@@ -77,6 +102,7 @@ public final class RemoteSessionTab: Identifiable {
     }
 
     public func terminateImmediately() {
+        stopKeepAlive()
         if isSyncWatching {
             syncWatcher.stop()
             isSyncWatching = false

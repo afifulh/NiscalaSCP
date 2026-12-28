@@ -431,6 +431,32 @@ record(runTest("TFTPClient <-> TFTPServer end-to-end 32KB PUT & GET loopback") {
     try assertEqual(downloaded, payload, "Downloaded file matches original bytes")
 })
 
+record(runTest("TransferProgress speed and ETA formatting") {
+    let prog = TransferProgress(bytesTransferred: 5_000_000, totalBytes: 15_000_000, bytesPerSecond: 1_000_000)
+    try assertTrue(!prog.formattedSpeed.isEmpty)
+    try assertEqual(prog.formattedETA, "00:10")
+})
+
+record(runTest("ConnectionProfile favoriteRemotePaths backward compatibility") {
+    let p = ConnectionProfile(name: "Web", protocolType: .sftp, host: "web.local", favoriteRemotePaths: ["/var/www", "/etc/nginx"])
+    let data = try JSONEncoder().encode(p)
+    let decoded = try JSONDecoder().decode(ConnectionProfile.self, from: data)
+    try assertEqual(decoded.favoriteRemotePaths, ["/var/www", "/etc/nginx"])
+})
+
+record(runTest("VT100ScreenBuffer 2D cursor positioning & clear") {
+    var buf = VT100ScreenBuffer(rows: 5, cols: 20)
+    buf.applyCSI(command: "H", params: [2, 4]) // row 1, col 3 (0-based)
+    for ch in "HELLO" { buf.putCharacter(ch) }
+    try assertEqual(buf.cursorRow, 1)
+    try assertEqual(buf.cursorCol, 8)
+    let lines = buf.renderPlainText().split(separator: "\n").map(String.init)
+    try assertTrue(lines[1].contains("   HELLO"))
+    buf.applyCSI(command: "J", params: [2])
+    try assertEqual(buf.cursorRow, 0)
+    try assertEqual(buf.cursorCol, 0)
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)
