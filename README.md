@@ -24,7 +24,7 @@ Native macOS dual-pane file transfer client & full-window SSH terminal inspired 
 - **Multi-Tab Sessions, Importer & Native PTY Terminal**:
   - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, **Sort Hosts (`A–Z` / `Recent`)**, **Session Restore** on launch, double-click host to connect, and **Close Session Confirmation** on active tab close, Disconnect, and Quit (`⌘Q`)
   - **Session Importer (`⌥⌘I`) & Exporter**: Import with preview & duplicate detection from **Termius** (CSV / SSH Config / JSON), **WinSCP** (`.ini`), **FileZilla** (`sitemanager.xml`), **Cyberduck** (`.duck` & auto-detect), **OpenSSH Config**, **CSV**, and **NiscalaSCP JSON** — plus export to **JSON** or **OpenSSH Config**
-  - **Single Sign-On** into both SFTP/SCP/SSH and the embedded terminal (`forkpty` controlling PTY with `Ctrl+C`, `Tab`, ANSI colors, switch VT100 compatibility, blinking cursor, **Follow Dir**, **Command Snippets**, **Font Zoom `⌘+`/`⌘-`/`⌘0`**, and 2D VT100 alternate screen for `vim`/`nano`/`htop`)
+  - **Single Sign-On** into both SFTP/SCP/SSH and the **`SwiftTerm`-powered** VT100/XTerm/TrueColor PTY terminal (`forkpty` with `Ctrl+C`, `Tab`, full UTF-8, box-drawing, 24-bit TrueColor, switch `^H` compatibility, **Follow Dir**, **Command Snippets**, **Font Zoom `⌘+`/`⌘-`/`⌘0`**, and flawless TUI rendering for **Antigravity CLI**, `vim`, `nano`, `htop`, and `tmux`)
   - Guaranteed SSH & PTY cleanup on tab close and app quit (`⌘Q`)
 - **Advanced Transfers, Password Managers & Auto-Updates**:
   - **Double-click** any Local or Remote file to **Edit / Preview** in your default macOS app (with automatic re-upload on save for remote files)

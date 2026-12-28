@@ -10,6 +10,9 @@ let package = Package(
         .library(name: "MacSCPCore", targets: ["MacSCPCore"]),
         .executable(name: "NiscalaSCP", targets: ["NiscalaSCP"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", "1.6.0"..<"1.99.0")
+    ],
     targets: [
         .target(
             name: "CLibSSH2Bridge",
@@ -61,7 +64,11 @@ let package = Package(
         ),
         .executableTarget(
             name: "NiscalaSCP",
-            dependencies: ["MacSCPCore", "CPTYBridge"],
+            dependencies: [
+                "MacSCPCore",
+                "CPTYBridge",
+                .product(name: "SwiftTerm", package: "SwiftTerm")
+            ],
             path: "Sources/MacSCPApp",
             linkerSettings: [
                 .linkedFramework("AppKit"),
