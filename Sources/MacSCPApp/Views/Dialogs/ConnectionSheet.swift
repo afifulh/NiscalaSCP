@@ -10,6 +10,7 @@ struct ConnectionSheet: View {
     @State private var selectedProfileID: UUID?
     @State private var searchQuery = ""
     @State private var importFeedback: String?
+    @State private var collapsedGroups: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "niscalascp.collapsedHostGroups") ?? [])
 
     @State private var name = ""
     @State private var group = ""
@@ -158,51 +159,75 @@ struct ConnectionSheet: View {
 
                 List(selection: $selectedProfileID) {
                     ForEach(groupedProfiles, id: \.group) { section in
+                        let isExpanded = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || !collapsedGroups.contains(section.group)
                         Section {
-                            ForEach(section.items) { profile in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(profile.displayTitle)
-                                            .font(.body.weight(.medium))
-                                        Text("\(profile.protocolType.displayName) • \(profile.host)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
-                                .tag(profile.id)
-                                .simultaneousGesture(
-                                    TapGesture(count: 2).onEnded {
-                                        let sec = appState.loadSecret(for: profile.id)
-                                        let openNewTab = appState.isConnected
-                                        dismiss()
-                                        Task {
-                                            await appState.connect(profile: profile, secret: sec, inNewTab: openNewTab)
+                            if isExpanded {
+                                ForEach(section.items) { profile in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(profile.displayTitle)
+                                                .font(.body.weight(.medium))
+                                            Text("\(profile.protocolType.displayName) • \(profile.host)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
                                         }
+                                        Spacer()
                                     }
-                                )
-                                .contextMenu {
-                                    Button("Connect in New Tab") {
-                                        let sec = appState.loadSecret(for: profile.id)
-                                        dismiss()
-                                        Task {
-                                            await appState.connect(profile: profile, secret: sec, inNewTab: true)
+                                    .contentShape(Rectangle())
+                                    .tag(profile.id)
+                                    .simultaneousGesture(
+                                        TapGesture(count: 2).onEnded {
+                                            let sec = appState.loadSecret(for: profile.id)
+                                            let openNewTab = appState.isConnected
+                                            dismiss()
+                                            Task {
+                                                await appState.connect(profile: profile, secret: sec, inNewTab: openNewTab)
+                                            }
                                         }
-                                    }
-                                    Divider()
-                                    Button("Delete Session", role: .destructive) {
-                                        appState.deleteProfile(profile)
-                                        if selectedProfileID == profile.id {
-                                            resetForm()
+                                    )
+                                    .contextMenu {
+                                        Button("Connect in New Tab") {
+                                            let sec = appState.loadSecret(for: profile.id)
+                                            dismiss()
+                                            Task {
+                                                await appState.connect(profile: profile, secret: sec, inNewTab: true)
+                                            }
+                                        }
+                                        Divider()
+                                        Button("Delete Session", role: .destructive) {
+                                            appState.deleteProfile(profile)
+                                            if selectedProfileID == profile.id {
+                                                resetForm()
+                                            }
                                         }
                                     }
                                 }
                             }
                         } header: {
-                            Label(section.group, systemImage: "folder")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                            Button {
+                                toggleGroup(section.group)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 10)
+                                    Image(systemName: isExpanded ? "folder.fill" : "folder")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text(section.group)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text("\(section.items.count)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                                .padding(.vertical, 1)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -258,160 +283,250 @@ struct ConnectionSheet: View {
             }
             .frame(minWidth: 235, maxWidth: 280)
 
-            // Right: Connection Form
+            // Right: Connection Form (Clean Material Design 3 cards with left-aligned boxed inputs)
             VStack(spacing: 0) {
-                Form {
-                    Section("General") {
-                        TextField("Session Name (optional)", text: $name)
-                        HStack {
-                            TextField("Host Group", text: $group)
-                            if !appState.existingGroups.isEmpty {
-                                Menu {
-                                    ForEach(appState.existingGroups, id: \.self) { g in
-                                        Button(g) { group = g }
-                                    }
-                                } label: {
-                                    Image(systemName: "folder")
-                                }
-                                .menuStyle(.borderlessButton)
-                                .fixedSize()
-                                .help("Choose existing group")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        formCard("General") {
+                            fieldRow("Session Name") {
+                                TextField("Optional label", text: $name)
+                                    .connectionFieldBox()
                             }
-                        }
-                        Picker("Protocol", selection: $protocolType) {
-                            ForEach(ProtocolType.allCases) { proto in
-                                Text(proto.displayName).tag(proto)
-                            }
-                        }
-                        .onChange(of: protocolType) { _, newProto in
-                            port = newProto.defaultPort
-                        }
-                    }
-
-                    if protocolType == .s3 {
-                        Section("Amazon S3 / S3-Compatible") {
-                            TextField("Bucket Name", text: $s3Bucket)
-                            TextField("Region (e.g. us-east-1, auto)", text: $s3Region)
-                            TextField("Custom Endpoint (optional, e.g. R2/MinIO)", text: $s3Endpoint)
-                            TextField("Access Key ID", text: $s3AccessKeyId)
-                            SecureField("Secret Access Key", text: $secret)
-                        }
-                    } else if protocolType == .tftp {
-                        Section("TFTP Server (UDP, No Authentication)") {
-                            HStack {
-                                TextField("Host name or IP", text: $host)
-                                TextField("Port", value: $port, format: .number.grouping(.never))
-                                    .frame(width: 72)
-                            }
-                            Text("TFTP uses UDP (default port 69) with no login. Use Drag & Drop to PUT files or the GET bar to download by filename.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Section("Server") {
-                            HStack {
-                                TextField(protocolType == .webdav ? "Host or https:// URL" : "Host name", text: $host)
-                                TextField("Port", value: $port, format: .number.grouping(.never))
-                                    .frame(width: 72)
-                            }
-                            TextField("Username", text: $username)
-                                .textContentType(.username)
-
-                            if protocolType == .sftp || protocolType == .scp || protocolType == .ssh {
-                                Picker("Authentication", selection: $sshAuthKind) {
-                                    Text("Password").tag(0)
-                                    Text("Private Key").tag(1)
-                                    Text("SSH Agent").tag(2)
-                                }
-                                .pickerStyle(.segmented)
-
-                                if sshAuthKind == 0 {
-                                    passwordSourceControls(fieldLabel: "Password")
-                                } else if sshAuthKind == 1 {
-                                    TextField("Private Key Path", text: $privateKeyPath)
-                                    passwordSourceControls(fieldLabel: "Key Passphrase (optional)")
-                                }
-                            } else if protocolType == .ftp || protocolType == .ftps {
-                                passwordSourceControls(fieldLabel: "Password (leave blank for anonymous)")
-                                Picker("TLS Encryption", selection: $ftpTLSMode) {
-                                    ForEach(FTPTLSMode.allCases, id: \.self) { mode in
-                                        Text(mode.displayName).tag(mode)
+                            Divider()
+                            fieldRow("Host Group") {
+                                HStack(spacing: 6) {
+                                    TextField("Optional group", text: $group)
+                                        .connectionFieldBox()
+                                    if !appState.existingGroups.isEmpty {
+                                        Menu {
+                                            ForEach(appState.existingGroups, id: \.self) { g in
+                                                Button(g) { group = g }
+                                            }
+                                        } label: {
+                                            Image(systemName: "folder")
+                                                .frame(width: 26, height: 26)
+                                                .background(MaterialTheme.surfaceContainerHigh, in: RoundedRectangle(cornerRadius: 6))
+                                        }
+                                        .menuStyle(.borderlessButton)
+                                        .fixedSize()
+                                        .help("Choose existing group")
                                     }
                                 }
-                                Toggle("Allow self-signed / insecure TLS certificates", isOn: $allowInsecureCerts)
-                            } else if protocolType == .webdav {
-                                passwordSourceControls(fieldLabel: "Password")
-                                Toggle("Use HTTPS", isOn: $useHTTPS)
-                                Toggle("Allow self-signed TLS certificates", isOn: $allowInsecureCerts)
                             }
-                        }
-                    }
-
-                    Section("Paths") {
-                        TextField("Initial Remote Directory", text: $initialRemotePath)
-                    }
-
-                    if protocolType == .sftp || protocolType == .scp || protocolType == .ssh {
-                        Section("SSH Jump Host, Tunnels & Network Devices") {
-                            Toggle("Network Device / Switch Mode (interactive SSH, no POSIX ls/cd)", isOn: $isNetworkDevice)
-                                .toggleStyle(.checkbox)
-                            Toggle("Allow Legacy SSH Algorithms (ssh-rsa / SHA-1 KEX for older switches)", isOn: $allowLegacySSH)
-                                .toggleStyle(.checkbox)
-
-                            TextField("Jump Host / Bastion (optional, e.g. user@bastion:22)", text: $jumpHost)
-
-                            ForEach($sshTunnels) { $rule in
-                                HStack(spacing: 8) {
-                                    Toggle("", isOn: $rule.enabled)
-                                        .labelsHidden()
-                                        .toggleStyle(.checkbox)
-                                    Text(rule.summary)
-                                        .font(.system(size: 12, design: .monospaced))
-                                    Spacer()
-                                    Button {
-                                        sshTunnels.removeAll { $0.id == rule.id }
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-
-                            HStack(spacing: 6) {
-                                Picker("", selection: $newTunnelDirection) {
-                                    ForEach(TunnelDirection.allCases) { dir in
-                                        Text(dir.displayName).tag(dir)
+                            Divider()
+                            fieldRow("Protocol") {
+                                Picker("", selection: $protocolType) {
+                                    ForEach(ProtocolType.allCases) { proto in
+                                        Text(proto.displayName).tag(proto)
                                     }
                                 }
                                 .labelsHidden()
-                                .frame(width: 105)
-
-                                TextField("Local", value: $newTunnelLocalPort, format: .number.grouping(.never))
-                                    .frame(width: 58)
-                                Text("→")
-                                    .foregroundStyle(.secondary)
-                                TextField("Remote Host", text: $newTunnelRemoteHost)
-                                TextField("Port", value: $newTunnelRemotePort, format: .number.grouping(.never))
-                                    .frame(width: 58)
-
-                                Button("Add") {
-                                    let hostTrim = newTunnelRemoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    guard !hostTrim.isEmpty, newTunnelLocalPort > 0, newTunnelRemotePort > 0 else { return }
-                                    sshTunnels.append(SSHTunnelRule(
-                                        direction: newTunnelDirection,
-                                        localPort: newTunnelLocalPort,
-                                        remoteHost: hostTrim,
-                                        remotePort: newTunnelRemotePort
-                                    ))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .onChange(of: protocolType) { _, newProto in
+                                    port = newProto.defaultPort
                                 }
-                                .controlSize(.small)
+                            }
+                        }
+
+                        if protocolType == .s3 {
+                            formCard("Amazon S3 / S3-Compatible") {
+                                fieldRow("Bucket Name", required: true) {
+                                    TextField("my-bucket", text: $s3Bucket)
+                                        .connectionFieldBox(missing: s3Bucket.trimmingCharacters(in: .whitespaces).isEmpty)
+                                }
+                                Divider()
+                                fieldRow("Region") {
+                                    TextField("us-east-1 or auto", text: $s3Region)
+                                        .connectionFieldBox()
+                                }
+                                Divider()
+                                fieldRow("Custom Endpoint") {
+                                    TextField("Optional (e.g. R2 / MinIO URL)", text: $s3Endpoint)
+                                        .connectionFieldBox()
+                                }
+                                Divider()
+                                fieldRow("Access Key ID", required: true) {
+                                    TextField("AKIA…", text: $s3AccessKeyId)
+                                        .connectionFieldBox(missing: s3AccessKeyId.trimmingCharacters(in: .whitespaces).isEmpty)
+                                }
+                                Divider()
+                                fieldRow("Secret Access Key", required: true) {
+                                    SecureField("Required secret key", text: $secret)
+                                        .connectionFieldBox(missing: secret.isEmpty && selectedProfileID == nil)
+                                }
+                            }
+                        } else if protocolType == .tftp {
+                            formCard("TFTP Server (UDP, No Authentication)") {
+                                fieldRow("Host / IP", required: true) {
+                                    HStack(spacing: 8) {
+                                        TextField("192.168.1.1", text: $host)
+                                            .connectionFieldBox(missing: host.trimmingCharacters(in: .whitespaces).isEmpty)
+                                        Text("Port")
+                                            .font(.callout)
+                                            .foregroundStyle(.secondary)
+                                        TextField("", value: $port, format: .number.grouping(.never))
+                                            .frame(width: 64)
+                                            .connectionFieldBox()
+                                    }
+                                }
+                                Text("TFTP uses UDP (default port 69) with no login. Use Drag & Drop to PUT files or the GET bar to download by filename.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            formCard("Server") {
+                                fieldRow("Host Name", required: true) {
+                                    HStack(spacing: 8) {
+                                        TextField(protocolType == .webdav ? "https://dav.example.com" : "IP or hostname", text: $host)
+                                            .connectionFieldBox(missing: host.trimmingCharacters(in: .whitespaces).isEmpty)
+                                        Text("Port")
+                                            .font(.callout)
+                                            .foregroundStyle(.secondary)
+                                        TextField("", value: $port, format: .number.grouping(.never))
+                                            .connectionFieldBox(expand: false)
+                                            .frame(width: 64)
+                                    }
+                                }
+                                Divider()
+                                fieldRow("Username") {
+                                    TextField("e.g. root, admin, deploy", text: $username)
+                                        .textContentType(.username)
+                                        .connectionFieldBox()
+                                }
+
+                                if protocolType == .sftp || protocolType == .scp || protocolType == .ssh {
+                                    Divider()
+                                    fieldRow("Authentication") {
+                                        Picker("", selection: $sshAuthKind) {
+                                            Text("Password").tag(0)
+                                            Text("Private Key").tag(1)
+                                            Text("SSH Agent").tag(2)
+                                        }
+                                        .labelsHidden()
+                                        .pickerStyle(.segmented)
+                                    }
+
+                                    if sshAuthKind == 0 {
+                                        Divider()
+                                        passwordSourceControls(fieldLabel: "Enter password")
+                                    } else if sshAuthKind == 1 {
+                                        Divider()
+                                        fieldRow("Private Key", required: true) {
+                                            TextField("~/.ssh/id_ed25519", text: $privateKeyPath)
+                                                .connectionFieldBox(missing: privateKeyPath.trimmingCharacters(in: .whitespaces).isEmpty)
+                                        }
+                                        Divider()
+                                        passwordSourceControls(fieldLabel: "Key passphrase (optional)")
+                                    }
+                                } else if protocolType == .ftp || protocolType == .ftps {
+                                    Divider()
+                                    passwordSourceControls(fieldLabel: "Leave blank for anonymous")
+                                    Divider()
+                                    fieldRow("TLS Encryption") {
+                                        Picker("", selection: $ftpTLSMode) {
+                                            ForEach(FTPTLSMode.allCases, id: \.self) { mode in
+                                                Text(mode.displayName).tag(mode)
+                                            }
+                                        }
+                                        .labelsHidden()
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    Toggle("Allow self-signed / insecure TLS certificates", isOn: $allowInsecureCerts)
+                                        .toggleStyle(.checkbox)
+                                        .font(.callout)
+                                } else if protocolType == .webdav {
+                                    Divider()
+                                    passwordSourceControls(fieldLabel: "Enter password")
+                                    Divider()
+                                    Toggle("Use HTTPS", isOn: $useHTTPS)
+                                        .toggleStyle(.checkbox)
+                                        .font(.callout)
+                                    Toggle("Allow self-signed TLS certificates", isOn: $allowInsecureCerts)
+                                        .toggleStyle(.checkbox)
+                                        .font(.callout)
+                                }
+                            }
+                        }
+
+                        formCard("Paths") {
+                            fieldRow("Initial Remote Dir") {
+                                TextField("/", text: $initialRemotePath)
+                                    .connectionFieldBox()
+                            }
+                        }
+
+                        if protocolType == .sftp || protocolType == .scp || protocolType == .ssh {
+                            formCard("SSH Jump Host, Tunnels & Network Devices") {
+                                Toggle("Network Device / Switch Mode (interactive SSH, no POSIX ls/cd)", isOn: $isNetworkDevice)
+                                    .toggleStyle(.checkbox)
+                                    .font(.callout)
+                                Toggle("Allow Legacy SSH Algorithms (ssh-rsa / SHA-1 KEX for older switches)", isOn: $allowLegacySSH)
+                                    .toggleStyle(.checkbox)
+                                    .font(.callout)
+
+                                Divider()
+                                fieldRow("Jump Host") {
+                                    TextField("Optional (e.g. user@bastion:22)", text: $jumpHost)
+                                        .connectionFieldBox()
+                                }
+
+                                ForEach($sshTunnels) { $rule in
+                                    HStack(spacing: 8) {
+                                        Toggle("", isOn: $rule.enabled)
+                                            .labelsHidden()
+                                            .toggleStyle(.checkbox)
+                                        Text(rule.summary)
+                                            .font(.system(size: 12, design: .monospaced))
+                                        Spacer()
+                                        Button {
+                                            sshTunnels.removeAll { $0.id == rule.id }
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+
+                                HStack(spacing: 6) {
+                                    Picker("", selection: $newTunnelDirection) {
+                                        ForEach(TunnelDirection.allCases) { dir in
+                                            Text(dir.displayName).tag(dir)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .frame(width: 105)
+
+                                    TextField("", value: $newTunnelLocalPort, format: .number.grouping(.never))
+                                        .connectionFieldBox(expand: false)
+                                        .frame(width: 62)
+                                    Text("→")
+                                        .foregroundStyle(.secondary)
+                                    TextField("Remote Host", text: $newTunnelRemoteHost)
+                                        .connectionFieldBox()
+                                    TextField("", value: $newTunnelRemotePort, format: .number.grouping(.never))
+                                        .connectionFieldBox(expand: false)
+                                        .frame(width: 62)
+
+                                    Button("Add") {
+                                        let hostTrim = newTunnelRemoteHost.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        guard !hostTrim.isEmpty, newTunnelLocalPort > 0, newTunnelRemotePort > 0 else { return }
+                                        sshTunnels.append(SSHTunnelRule(
+                                            direction: newTunnelDirection,
+                                            localPort: newTunnelLocalPort,
+                                            remoteHost: hostTrim,
+                                            remotePort: newTunnelRemotePort
+                                        ))
+                                    }
+                                    .controlSize(.small)
+                                }
                             }
                         }
                     }
+                    .padding(16)
                 }
-                .formStyle(.grouped)
+                .background(MaterialTheme.surfaceBackground)
 
                 Divider()
 
@@ -464,7 +579,7 @@ struct ConnectionSheet: View {
             }
             .frame(minWidth: 450)
         }
-        .frame(width: 750, height: 550)
+        .frame(width: 780, height: 590)
         .sheet(item: $localUnlockPrompt) { prompt in
             VaultUnlockSheet(appState: appState, prompt: prompt)
         }
@@ -603,18 +718,26 @@ struct ConnectionSheet: View {
 
     @ViewBuilder
     private func passwordSourceControls(fieldLabel: String) -> some View {
-        Picker("Password Source", selection: $pmProvider) {
-            ForEach(PasswordManagerProvider.allCases) { provider in
-                Text(provider.displayName).tag(provider)
+        fieldRow("Password Source") {
+            Picker("", selection: $pmProvider) {
+                ForEach(PasswordManagerProvider.allCases) { provider in
+                    Text(provider.displayName).tag(provider)
+                }
             }
-        }
-        .onChange(of: pmProvider) { _, _ in
-            pmTestResult = nil
+            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: pmProvider) { _, _ in
+                pmTestResult = nil
+            }
         }
 
         if pmProvider == .localVault {
-            SecureField(fieldLabel, text: $secret)
-                .textContentType(.password)
+            Divider()
+            fieldRow("Password") {
+                SecureField(fieldLabel, text: $secret)
+                    .textContentType(.password)
+                    .connectionFieldBox()
+            }
             Toggle("Remember password in Encrypted Vault", isOn: $rememberPassword)
                 .toggleStyle(.checkbox)
                 .font(.caption)
@@ -631,23 +754,28 @@ struct ConnectionSheet: View {
             }
 
             if pmProvider == .keepassXC {
-                HStack {
-                    TextField("KeePassXC .kdbx path", text: $pmDatabasePath)
-                    Button("Choose…") {
-                        let panel = NSOpenPanel()
-                        panel.title = "Select KeePassXC Database (.kdbx)"
-                        panel.canChooseFiles = true
-                        panel.canChooseDirectories = false
-                        if panel.runModal() == .OK, let url = panel.url {
-                            pmDatabasePath = url.path
+                fieldRow("Database", required: true) {
+                    HStack(spacing: 6) {
+                        TextField("/path/to/vault.kdbx", text: $pmDatabasePath)
+                            .connectionFieldBox(missing: pmDatabasePath.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("Choose…") {
+                            let panel = NSOpenPanel()
+                            panel.title = "Select KeePassXC Database (.kdbx)"
+                            panel.canChooseFiles = true
+                            panel.canChooseDirectories = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                pmDatabasePath = url.path
+                            }
                         }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
             }
 
-            HStack(spacing: 6) {
-                TextField(pmProvider.referencePlaceholder, text: $pmReference)
+            fieldRow("Item Ref", required: true) {
+                HStack(spacing: 6) {
+                    TextField(pmProvider.referencePlaceholder, text: $pmReference)
+                        .connectionFieldBox(missing: pmReference.trimmingCharacters(in: .whitespaces).isEmpty)
 
                 if pmProvider.supportsItemBrowse {
                     Button("Browse…") {
@@ -717,6 +845,7 @@ struct ConnectionSheet: View {
                 }
                 .controlSize(.small)
                 .disabled(pmReference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pmIsTesting)
+                }
             }
 
             if let pmTestResult {
@@ -820,5 +949,96 @@ struct ConnectionSheet: View {
                 importFeedback = "Export failed: \(error.localizedDescription)"
             }
         }
+    }
+
+    @ViewBuilder
+    private func formCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 4)
+
+            VStack(alignment: .leading, spacing: 9) {
+                content()
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MaterialTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(MaterialTheme.outlineVariant, lineWidth: 1)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func fieldRow<Content: View>(_ title: String, required: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Group {
+                if required {
+                    requiredLabel(title)
+                } else {
+                    Text(title)
+                }
+            }
+            .font(.callout)
+            .frame(width: 118, alignment: .leading)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func toggleGroup(_ groupName: String) {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            if collapsedGroups.contains(groupName) {
+                collapsedGroups.remove(groupName)
+            } else {
+                collapsedGroups.insert(groupName)
+            }
+        }
+        UserDefaults.standard.set(Array(collapsedGroups), forKey: "niscalascp.collapsedHostGroups")
+    }
+
+    @ViewBuilder
+    private func requiredLabel(_ title: String) -> some View {
+        HStack(spacing: 2) {
+            Text(title)
+            Text("*")
+                .foregroundStyle(.red)
+                .fontWeight(.semibold)
+        }
+    }
+}
+
+private struct ConnectionFieldBoxModifier: ViewModifier {
+    let missing: Bool
+    let expand: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .frame(maxWidth: expand ? .infinity : nil, alignment: .leading)
+            .background(
+                missing ? Color.red.opacity(0.06) : Color(nsColor: .textBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        missing ? Color.red.opacity(0.65) : MaterialTheme.outlineVariant,
+                        lineWidth: missing ? 1.2 : 1
+                    )
+            )
+    }
+}
+
+private extension View {
+    func connectionFieldBox(missing: Bool = false, expand: Bool = true) -> some View {
+        modifier(ConnectionFieldBoxModifier(missing: missing, expand: expand))
     }
 }
