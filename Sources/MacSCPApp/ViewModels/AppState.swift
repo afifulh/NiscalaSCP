@@ -587,6 +587,27 @@ public final class AppState {
         }
     }
 
+    @discardableResult
+    public func duplicateProfile(_ profile: ConnectionProfile) -> ConnectionProfile? {
+        var copy = profile
+        copy.id = UUID()
+        copy.name = "\(profile.displayTitle) (Copy)"
+        copy.lastConnectedAt = nil
+        do {
+            profiles = try profileStore.upsert(copy)
+            if (profile.passwordSource == nil || profile.passwordSource?.provider == .localVault),
+               let savedSecret = vault.loadSecret(for: profile.id),
+               !savedSecret.isEmpty {
+                try? vault.saveSecret(savedSecret, for: copy.id)
+            }
+            log("Duplicated profile '\(profile.displayTitle)' → '\(copy.displayTitle)'")
+            return copy
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
     public func loadSecret(for profileID: UUID) -> String {
         vault.loadSecret(for: profileID) ?? ""
     }

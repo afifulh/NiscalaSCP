@@ -220,6 +220,12 @@ struct ConnectionSheet: View {
                                                 await appState.connect(profile: profile, secret: sec, inNewTab: true)
                                             }
                                         }
+                                        Button("Duplicate Session") {
+                                            if let duplicated = appState.duplicateProfile(profile) {
+                                                selectedProfileID = duplicated.id
+                                                loadIntoForm(duplicated)
+                                            }
+                                        }
                                         Divider()
                                         Button("Delete Session", role: .destructive) {
                                             appState.deleteProfile(profile)
@@ -559,6 +565,19 @@ struct ConnectionSheet: View {
                 HStack {
                     Button("Cancel") { dismiss() }
                         .keyboardShortcut(.cancelAction)
+
+                    if let selID = selectedProfileID,
+                       let existing = appState.profiles.first(where: { $0.id == selID }) {
+                        Button {
+                            if let duplicated = appState.duplicateProfile(existing) {
+                                selectedProfileID = duplicated.id
+                                loadIntoForm(duplicated)
+                            }
+                        } label: {
+                            Label("Duplicate", systemImage: "doc.on.doc")
+                        }
+                        .help("Duplicate this saved session (including saved credentials)")
+                    }
 
                     Spacer()
 
