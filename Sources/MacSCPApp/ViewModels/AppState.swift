@@ -94,6 +94,7 @@ public final class AppState {
     public var showConnectionSheet = false
     public var showSynchronizeSheet = false
     public var showUpdateSheet = false
+    public var showAboutSheet = false
     public var showTFTPServerSheet = false
     public var showBottomDrawer = true
     public var bottomDrawerTab: BottomDrawerTab = .terminal

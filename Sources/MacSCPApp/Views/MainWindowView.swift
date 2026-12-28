@@ -248,6 +248,9 @@ struct MainWindowView: View {
         .sheet(isPresented: $appState.showUpdateSheet) {
             UpdateSheet(appState: appState)
         }
+        .sheet(isPresented: $appState.showAboutSheet) {
+            AboutSheet()
+        }
         .sheet(isPresented: $appState.showTFTPServerSheet) {
             TFTPServerSheet(appState: appState)
         }

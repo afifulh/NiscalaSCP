@@ -43,7 +43,11 @@ struct NiscalaSCPApplication: App {
                 }
         }
         .commands {
-            CommandGroup(after: .appInfo) {
+            CommandGroup(replacing: .appInfo) {
+                Button("About NiscalaSCP") {
+                    appState.showAboutSheet = true
+                }
+                Divider()
                 Button("Check for Updates…") {
                     appState.showUpdateSheet = true
                     Task { await appState.updater.checkForUpdates(silent: false) }
