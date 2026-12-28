@@ -54,6 +54,7 @@ enum ScreenshotExporter {
             ConnectionProfile(name: "mikrotik-core", group: "Network", protocolType: .tftp, host: "192.168.88.1", port: 69)
         ]
 
+        state.tftpServerRootPath = "/Users/dev/firmware"
         state.tftpServerEvents = [
             TFTPServerEvent(clientIP: "192.168.1.42", direction: "GET", filename: "openwrt-24.10-sysupgrade.bin", bytes: 9_437_184, status: "Completed"),
             TFTPServerEvent(clientIP: "192.168.1.1", direction: "PUT", filename: "core-switch-running.cfg", bytes: 18_432, status: "Completed")
@@ -156,8 +157,20 @@ enum ScreenshotExporter {
 
     private static func renderView<V: View>(_ view: V, size: CGSize, colorScheme: ColorScheme, to url: URL) {
         let appearance: NSAppearance? = colorScheme == .dark ? NSAppearance(named: .darkAqua) : NSAppearance(named: .aqua)
-        let hosting = NSHostingView(rootView: view.environment(\.colorScheme, colorScheme).frame(width: size.width, height: size.height))
+        let bgNSColor: NSColor = colorScheme == .dark
+            ? NSColor(srgbRed: 0.11, green: 0.12, blue: 0.14, alpha: 1.0)
+            : NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0)
+        let bgColor = Color(nsColor: bgNSColor)
+
+        let wrapped = view
+            .environment(\.colorScheme, colorScheme)
+            .frame(width: size.width, height: size.height)
+            .background(bgColor)
+
+        let hosting = NSHostingView(rootView: wrapped)
         hosting.appearance = appearance
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = bgNSColor.cgColor
         hosting.frame = NSRect(origin: .zero, size: size)
 
         let window = NSWindow(
@@ -167,12 +180,47 @@ enum ScreenshotExporter {
             defer: false
         )
         window.appearance = appearance
+        window.isOpaque = true
+        window.backgroundColor = bgNSColor
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
 
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            bgNSColor.setFill()
+            NSRect(origin: .zero, size: hosting.bounds.size).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
-        if let png = rep.representation(using: .png, properties: [:]) {
+
+        // Flatten onto a fully opaque RGB bitmap so GitHub dark mode never shows transparency
+        let finalRep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: rep.pixelsWide,
+            pixelsHigh: rep.pixelsHigh,
+            bitsPerSample: 8,
+            samplesPerPixel: 3,
+            hasAlpha: false,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        if let finalRep, let ctx = NSGraphicsContext(bitmapImageRep: finalRep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            bgNSColor.setFill()
+            NSRect(x: 0, y: 0, width: finalRep.pixelsWide, height: finalRep.pixelsHigh).fill()
+            if let cgImg = rep.cgImage {
+                ctx.cgContext.draw(cgImg, in: CGRect(x: 0, y: 0, width: finalRep.pixelsWide, height: finalRep.pixelsHigh))
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            if let png = finalRep.representation(using: .png, properties: [:]) {
+                try? png.write(to: url)
+            }
+        } else if let png = rep.representation(using: .png, properties: [:]) {
             try? png.write(to: url)
         }
         window.close()
