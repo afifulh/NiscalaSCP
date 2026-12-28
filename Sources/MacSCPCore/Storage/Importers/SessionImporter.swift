@@ -59,6 +59,7 @@ public enum SessionImporter {
         if ext == "duck" { return .cyberduck }
         if ext == "ini" { return .winscp }
         if ext == "xml" { return .filezilla }
+        if ext == "yaml" || ext == "yml" { return .tabby }
         if ext == "csv" {
             if let text = String(data: data, encoding: .utf8) {
                 let firstLine = text.split(whereSeparator: \.isNewline).first?.lowercased() ?? ""
@@ -121,6 +122,15 @@ public enum SessionImporter {
             return []
 
         case .filezilla:
+            return FileZillaImporter.parse(data: data)
+
+        case .tabby:
+            guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                return []
+            }
+            return TabbyImporter.parse(contents: text)
+
+        case .transmit:
             return FileZillaImporter.parse(data: data)
 
         case .winscp:

@@ -7,7 +7,8 @@ struct ImportSessionsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let appState: AppState
 
-    @State private var detectedSources: [DetectedLocalSource] = []
+    @State private var scannedTools: [ScannedToolEntry] = []
+    @State private var isScanning = false
     @State private var parsedSessions: [ImportedSession] = []
     @State private var selectedIDs: Set<UUID> = []
     @State private var loadedFileName: String?
@@ -28,6 +29,10 @@ struct ImportSessionsSheet: View {
         parsedSessions.filter { selectedIDs.contains($0.id) }
     }
 
+    private var readyTools: [ScannedToolEntry] {
+        scannedTools.filter(\.isDirectlyImportable)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Header
@@ -42,58 +47,77 @@ struct ImportSessionsSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Import Sessions")
+                    Text("Auto-Import & Tool Scanner")
                         .font(.title3.weight(.semibold))
-                    Text("Termius (CSV / SSH Config / JSON), WinSCP (.ini), FileZilla (.xml), Cyberduck (.duck), OpenSSH, CSV, or NiscalaSCP JSON.")
+                    Text("Automatically scans this Mac for OpenSSH, Cyberduck, FileZilla, Tabby, Termius, WinSCP exports, CSV, and JSON.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
             .padding(16)
+            .background(MaterialTheme.surfaceCard)
 
             Divider()
 
             VStack(alignment: .leading, spacing: 12) {
-                // Quick Auto-Detected Local Sources
-                if !detectedSources.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Detected on this Mac")
+                // Detected Tools on This Mac Panel
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Detected Tools on This Mac", systemImage: "magnifyingglass.circle")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(detectedSources) { item in
-                                    Button {
-                                        loadFromURL(item.url, hint: item.source)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: item.source.iconName)
-                                                .font(.caption)
-                                                .foregroundStyle(MaterialTheme.primary)
-                                            VStack(alignment: .leading, spacing: 0) {
-                                                Text(item.title)
-                                                    .font(.caption.weight(.medium))
-                                                Text(item.subtitle)
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(MaterialTheme.surfaceContainerHigh, in: RoundedRectangle(cornerRadius: 8))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8)
-                                                .stroke(MaterialTheme.outlineVariant, lineWidth: 1)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
+                        if isScanning {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            runScan()
+                        } label: {
+                            Label("Scan Again", systemImage: "arrow.clockwise")
+                                .font(.caption)
+                        }
+                        .controlSize(.small)
+                        .disabled(isScanning)
+
+                        if !readyTools.isEmpty {
+                            Button {
+                                loadAllReadySources()
+                            } label: {
+                                Label("Preview All Ready (\(readyTools.count))", systemImage: "square.stack.3d.up")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    if scannedTools.isEmpty && !isScanning {
+                        Text("No SSH/SFTP tools detected automatically. Drop or choose an export file below.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 6) {
+                                ForEach(scannedTools) { tool in
+                                    toolRow(tool)
                                 }
                             }
                         }
+                        .frame(maxHeight: 148)
                     }
                 }
+                .padding(10)
+                .background(MaterialTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(MaterialTheme.outlineVariant, lineWidth: 1)
+                )
 
                 // Dropzone + Choose File
                 HStack(spacing: 12) {
@@ -106,10 +130,10 @@ struct ImportSessionsSheet: View {
                             Text("Loaded: \(fileName) (\(fmt.displayName))")
                                 .font(.callout.weight(.medium))
                         } else {
-                            Text("Drop a Termius, WinSCP, FileZilla, Cyberduck, SSH Config, CSV, or JSON file here")
+                            Text("Drop a Termius, WinSCP, FileZilla, Cyberduck, Tabby, SSH Config, CSV, or JSON file")
                                 .font(.callout.weight(.medium))
                         }
-                        Text("Tip for Termius: In Termius Desktop, use Settings → Export → SSH Config or Hosts → Export CSV.")
+                        Text("Termius tip: Settings → Export → Export to SSH Config (or Hosts → Export CSV).")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -121,7 +145,7 @@ struct ImportSessionsSheet: View {
                     }
                     .controlSize(.regular)
                 }
-                .padding(12)
+                .padding(10)
                 .background(
                     RoundedRectangle(cornerRadius: 10)
                         .fill(isDropTargeted ? MaterialTheme.primaryContainer.opacity(0.35) : MaterialTheme.surfaceCard)
@@ -163,14 +187,14 @@ struct ImportSessionsSheet: View {
 
                 // Preview Table
                 if parsedSessions.isEmpty {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         Image(systemName: "tray")
-                            .font(.system(size: 28))
+                            .font(.system(size: 24))
                             .foregroundStyle(.tertiary)
-                        Text("No sessions loaded yet")
+                        Text("No sessions in preview yet")
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.secondary)
-                        Text("Pick a file above or click a detected local config to preview hosts before importing.")
+                        Text("Click 'Preview All Ready' or pick any detected tool above.")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     }
@@ -215,6 +239,12 @@ struct ImportSessionsSheet: View {
                                         HStack(spacing: 6) {
                                             Text(item.profile.displayTitle)
                                                 .font(.body.weight(.medium))
+                                            Text(item.source.displayName)
+                                                .font(.caption2.weight(.medium))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Color.blue.opacity(0.14), in: Capsule())
+                                                .foregroundStyle(.blue)
                                             Text(item.profile.protocolType.displayName)
                                                 .font(.caption2.weight(.semibold))
                                                 .padding(.horizontal, 5)
@@ -264,7 +294,8 @@ struct ImportSessionsSheet: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(14)
+            .background(MaterialTheme.surfaceBackground)
 
             Divider()
 
@@ -320,17 +351,133 @@ struct ImportSessionsSheet: View {
                 }
             }
             .padding(14)
+            .background(MaterialTheme.surfaceCard)
         }
-        .frame(width: 760, height: 570)
+        .frame(width: 800, height: 630)
         .onAppear {
-            detectedSources = SessionImporter.autoDetectLocalSources()
+            runScan()
+        }
+    }
+
+    @ViewBuilder
+    private func toolRow(_ tool: ScannedToolEntry) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: tool.source.iconName)
+                .font(.callout)
+                .foregroundStyle(statusColor(tool.status))
+                .frame(width: 24, height: 24)
+                .background(statusColor(tool.status).opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(tool.name)
+                        .font(.callout.weight(.semibold))
+                    statusBadge(tool.status)
+                }
+                Text(tool.detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer()
+
+            if tool.isDirectlyImportable, let url = tool.url {
+                Button("Preview") {
+                    loadFromURL(url, hint: tool.source)
+                }
+                .controlSize(.small)
+            } else {
+                if let cliPath = tool.cliPath, tool.source == .termius {
+                    Button("CLI Export") {
+                        runTermiusCLIExport(cliPath: cliPath)
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                }
+                if let appURL = tool.appURL {
+                    Button("Open \(tool.name)") {
+                        NSWorkspace.shared.open(appURL)
+                    }
+                    .controlSize(.small)
+                }
+                Button("Choose File…") {
+                    pickImportFile()
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(MaterialTheme.surfaceContainerHigh.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func statusColor(_ status: DetectedToolStatus) -> Color {
+        switch status {
+        case .readyToImport: return .green
+        case .exportFound: return .blue
+        case .guidedExportNeeded: return .orange
+        }
+    }
+
+    private func statusBadge(_ status: DetectedToolStatus) -> some View {
+        let label: String
+        switch status {
+        case .readyToImport: label = "Ready"
+        case .exportFound: label = "Export Found"
+        case .guidedExportNeeded: label = "Export Needed"
+        }
+        return Text(label)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(statusColor(status).opacity(0.16), in: Capsule())
+            .foregroundStyle(statusColor(status))
+    }
+
+    private func runScan() {
+        isScanning = true
+        Task {
+            let results = await Task.detached(priority: .userInitiated) {
+                LocalToolScanner.scan()
+            }.value
+            self.scannedTools = results
+            self.isScanning = false
+        }
+    }
+
+    private func loadAllReadySources() {
+        errorMessage = nil
+        resultBanner = nil
+        let ready = readyTools
+        Task {
+            let items = await Task.detached(priority: .userInitiated) {
+                LocalToolScanner.importAll(from: ready)
+            }.value
+            applyParsedItems(items, fileName: "\(ready.count) detected source(s)", format: nil)
+        }
+    }
+
+    private func runTermiusCLIExport(cliPath: String) {
+        errorMessage = nil
+        resultBanner = nil
+        Task {
+            do {
+                let items = try await Task.detached(priority: .userInitiated) {
+                    try LocalToolScanner.exportViaTermiusCLI(cliPath: cliPath)
+                }.value
+                applyParsedItems(items, fileName: "Termius CLI Export", format: .termius)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
     private func pickImportFile() {
         let panel = NSOpenPanel()
         panel.title = "Import Sessions"
-        panel.message = "Select a Termius (CSV/SSH Config/JSON), WinSCP (.ini), FileZilla (.xml), Cyberduck (.duck), SSH config, or NiscalaSCP JSON file."
+        panel.message = "Select a Termius (CSV/SSH Config/JSON), WinSCP (.ini), FileZilla (.xml), Cyberduck (.duck), Tabby (.yaml), SSH config, or NiscalaSCP JSON file."
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -361,21 +508,24 @@ struct ImportSessionsSheet: View {
         resultBanner = nil
         do {
             let items = try SessionImporter.importFromURL(url, hint: hint)
-            parsedSessions = items
-            loadedFileName = url.lastPathComponent
-            detectedFormat = items.first?.source ?? hint ?? .sshConfig
-            // Auto-select non-duplicates by default
-            selectedIDs = Set(items.filter { !appState.isDuplicateProfile($0.profile) }.map(\.id))
-            if selectedIDs.isEmpty {
-                selectedIDs = Set(items.map(\.id))
-            }
-            if items.isEmpty {
-                errorMessage = "No valid hosts were found in '\(url.lastPathComponent)'."
-            }
+            applyParsedItems(items, fileName: url.lastPathComponent, format: items.first?.source ?? hint ?? .sshConfig)
         } catch {
             parsedSessions = []
             selectedIDs = []
             errorMessage = "Failed to read '\(url.lastPathComponent)': \(error.localizedDescription)"
+        }
+    }
+
+    private func applyParsedItems(_ items: [ImportedSession], fileName: String, format: ImportSource?) {
+        parsedSessions = items
+        loadedFileName = fileName
+        detectedFormat = format ?? items.first?.source
+        selectedIDs = Set(items.filter { !appState.isDuplicateProfile($0.profile) }.map(\.id))
+        if selectedIDs.isEmpty {
+            selectedIDs = Set(items.map(\.id))
+        }
+        if items.isEmpty {
+            errorMessage = "No valid hosts were found in '\(fileName)'."
         }
     }
 }

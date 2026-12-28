@@ -6,6 +6,8 @@ public enum ImportSource: String, CaseIterable, Identifiable, Sendable {
     case winscp
     case filezilla
     case cyberduck
+    case tabby
+    case transmit
     case csv
     case niscalaJSON
 
@@ -18,6 +20,8 @@ public enum ImportSource: String, CaseIterable, Identifiable, Sendable {
         case .winscp: return "WinSCP"
         case .filezilla: return "FileZilla"
         case .cyberduck: return "Cyberduck"
+        case .tabby: return "Tabby"
+        case .transmit: return "Transmit"
         case .csv: return "CSV"
         case .niscalaJSON: return "NiscalaSCP JSON"
         }
@@ -30,6 +34,8 @@ public enum ImportSource: String, CaseIterable, Identifiable, Sendable {
         case .winscp: return "arrow.left.arrow.right.square"
         case .filezilla: return "externaldrive.connected.to.line.below"
         case .cyberduck: return "bookmark"
+        case .tabby: return "rectangle.connected.to.line.below"
+        case .transmit: return "arrow.up.arrow.down.square"
         case .csv: return "tablecells"
         case .niscalaJSON: return "curlybraces"
         }
@@ -68,5 +74,52 @@ public struct DetectedLocalSource: Identifiable, Sendable {
         self.title = title
         self.subtitle = subtitle
         self.url = url
+    }
+}
+
+public enum DetectedToolStatus: String, Sendable {
+    case readyToImport
+    case exportFound
+    case guidedExportNeeded
+}
+
+public struct ScannedToolEntry: Identifiable, Sendable {
+    public let id: String
+    public let source: ImportSource
+    public let name: String
+    public let status: DetectedToolStatus
+    public let detail: String
+    public let url: URL?
+    public let estimatedCount: Int?
+    public let appURL: URL?
+    public let cliPath: String?
+    public let exportHint: String?
+
+    public init(
+        id: String,
+        source: ImportSource,
+        name: String,
+        status: DetectedToolStatus,
+        detail: String,
+        url: URL? = nil,
+        estimatedCount: Int? = nil,
+        appURL: URL? = nil,
+        cliPath: String? = nil,
+        exportHint: String? = nil
+    ) {
+        self.id = id
+        self.source = source
+        self.name = name
+        self.status = status
+        self.detail = detail
+        self.url = url
+        self.estimatedCount = estimatedCount
+        self.appURL = appURL
+        self.cliPath = cliPath
+        self.exportHint = exportHint
+    }
+
+    public var isDirectlyImportable: Bool {
+        url != nil && (status == .readyToImport || status == .exportFound)
     }
 }

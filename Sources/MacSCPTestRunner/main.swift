@@ -665,6 +665,59 @@ record(runTest("Network Device / Switch flags & SSH Terminal protocol") {
     try assertTrue(client is SSHOnlyClient)
 })
 
+record(runTest("TabbyImporter parses config.yaml SSH profiles") {
+    let yaml = """
+    profiles:
+      - type: ssh
+        name: Prod Bastion
+        group: Cloud
+        options:
+          host: 203.0.113.20
+          port: 2222
+          user: ops
+          privateKeys:
+            - ~/.ssh/id_ed25519
+      - type: local
+        name: Local Zsh
+    """
+    let items = TabbyImporter.parse(contents: yaml)
+    try assertEqual(items.count, 1)
+    try assertEqual(items[0].source, .tabby)
+    try assertEqual(items[0].profile.name, "Prod Bastion")
+    try assertEqual(items[0].profile.group, "Cloud")
+    try assertEqual(items[0].profile.host, "203.0.113.20")
+    try assertEqual(items[0].profile.port, 2222)
+    try assertEqual(items[0].profile.username, "ops")
+})
+
+record(runTest("LocalToolScanner.importAll merges and deduplicates across sources") {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("NiscalaScanTest-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let sshURL = tmp.appendingPathComponent("config")
+    try """
+    Host web01
+      HostName 10.0.0.10
+      Port 22
+      User deploy
+    """.write(to: sshURL, atomically: true, encoding: .utf8)
+
+    let csvURL = tmp.appendingPathComponent("termius.csv")
+    try """
+    Label,Groups,Hostname,Port,Username,Protocol
+    web01,Production,10.0.0.10,22,deploy,sftp
+    db01,Database,10.0.0.20,22,postgres,sftp
+    """.write(to: csvURL, atomically: true, encoding: .utf8)
+
+    let entries = [
+        ScannedToolEntry(id: "ssh", source: .sshConfig, name: "SSH", status: .readyToImport, detail: "", url: sshURL),
+        ScannedToolEntry(id: "csv", source: .termius, name: "Termius", status: .exportFound, detail: "", url: csvURL)
+    ]
+    let merged = LocalToolScanner.importAll(from: entries)
+    try assertEqual(merged.count, 2, "Duplicate web01 should be deduplicated across sources")
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

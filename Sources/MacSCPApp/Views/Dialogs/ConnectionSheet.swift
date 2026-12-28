@@ -157,6 +157,32 @@ struct ConnectionSheet: View {
 
                 Divider()
 
+                if appState.profiles.isEmpty {
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.async {
+                            appState.showImportSheet = true
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass.circle.fill")
+                                .foregroundStyle(MaterialTheme.primary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Auto-Import from Mac")
+                                    .font(.caption.weight(.semibold))
+                                Text("Scan Termius, SSH, Cyberduck…")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(8)
+                        .background(MaterialTheme.primaryContainer.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(8)
+                }
+
                 List(selection: $selectedProfileID) {
                     ForEach(groupedProfiles, id: \.group) { section in
                         let isExpanded = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
