@@ -20,10 +20,10 @@ Native macOS dual-pane file transfer client & full-window SSH terminal inspired 
   - **SSH Terminal Tabs**: Full-window always-dark SSH client with instant keyboard focus
   - Interactive **Breadcrumbs** + **★ Favorite Folders** popover per host
   - Full column sorting (**Name**, **Size**, **Modified**, **Created**, **Owner**)
-  - Inline filter & **Recursive Subfolder Search** (`⌘F`), **Quick Look for Local & Remote files (`⌘Y`)**, **Side-by-Side File Diff (Local vs Remote)**, **Auto / Light / Dark** appearance
+  - Inline filter & **Recursive Subfolder Search** (`⌘F`), **Inline Bottom-Drawer File Preview** (text/code with **Word Wrap** toggle, images, PDFs, binary metadata + SHA-256, lazy remote fetch & temp cache), **Quick Look for Local & Remote files (`⌘Y`)**, **Side-by-Side File Diff (Local vs Remote)**, **Auto / Light / Dark** appearance
 - **Multi-Tab Sessions, Importer & Native PTY Terminal**:
-  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, **Sort Hosts (`A–Z` / `Recent`)**, **Session Restore** on launch, double-click host to connect, and **Close Session Confirmation** on active tab close, Disconnect, and Quit (`⌘Q`)
-  - **Session Importer (`⌥⌘I`) & Exporter**: Import with preview & duplicate detection from **Termius** (CSV / SSH Config / JSON), **WinSCP** (`.ini`), **FileZilla** (`sitemanager.xml`), **Cyberduck** (`.duck` & auto-detect), **OpenSSH Config**, **CSV**, and **NiscalaSCP JSON** — plus export to **JSON** or **OpenSSH Config**
+  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Collapsible Host Groups**, **Duplicate Saved Host/Session** (including local vault credentials), **Sort Hosts (`A–Z` / `Recent`)**, **Session Restore** on launch, double-click host to connect, and **Close Session Confirmation** on active tab close, Disconnect, and Quit (`⌘Q`)
+  - **Session Importer (`⌥⌘I`) & Exporter**: Auto-scans installed macOS tools (**OpenSSH**, **Cyberduck**, **FileZilla**, **Tabby**, **Termius**, and **WinSCP** exports) with merged preview & deduplication — plus export to **JSON** or **OpenSSH Config**
   - **Single Sign-On** into both SFTP/SCP/SSH and the **`SwiftTerm`-powered** VT100/XTerm/TrueColor PTY terminal (`forkpty` with `Ctrl+C`, `Tab`, full UTF-8, box-drawing, 24-bit TrueColor, switch `^H` compatibility, **Follow Dir**, **Command Snippets**, **Font Zoom `⌘+`/`⌘-`/`⌘0`**, and flawless TUI rendering for **Antigravity CLI**, `vim`, `nano`, `htop`, and `tmux`)
   - Guaranteed SSH & PTY cleanup on tab close and app quit (`⌘Q`)
 - **Advanced Transfers, Password Managers & Auto-Updates**:

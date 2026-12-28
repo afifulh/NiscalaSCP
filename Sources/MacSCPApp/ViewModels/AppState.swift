@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MacSCPCore
 import Observation
@@ -11,8 +12,20 @@ public enum ActivePane: Sendable {
 public enum BottomDrawerTab: String, CaseIterable, Identifiable, Sendable {
     case terminal = "Terminal"
     case queue = "Transfer Queue"
+    case preview = "Preview"
     case logs = "Log"
     public var id: String { rawValue }
+}
+
+public enum PreviewContent: Sendable {
+    case idle
+    case loading(fileName: String)
+    case tooLarge(entry: FileEntry, pane: ActivePane, sizeBytes: Int64)
+    case text(content: String, lineCount: Int, truncated: Bool)
+    case image(url: URL, pixelSize: String)
+    case pdf(url: URL)
+    case binary(sizeText: String, sha256: String?)
+    case error(String)
 }
 
 public struct LogEntry: Identifiable, Sendable {
@@ -228,6 +241,13 @@ public final class AppState {
     public var pendingFileDiff: PendingFileDiff?
     public var pendingCloseSession: PendingCloseSession?
     public var infoBannerMessage: String?
+
+    // Bottom Drawer Inline File Preview State
+    public var previewEntry: FileEntry?
+    public var previewPane: ActivePane?
+    public var previewLocalURL: URL?
+    public var previewContent: PreviewContent = .idle
+    private var previewTask: Task<Void, Never>?
 
     // In-memory-only password manager unlock sessions (never written to disk)
     private var bitwardenSessionToken: String?
@@ -1764,6 +1784,162 @@ public final class AppState {
                 }
             }
         }
+    }
+
+    // MARK: - Inline Bottom-Drawer File Preview
+
+    public func previewInBottomPanel(entry: FileEntry, pane: ActivePane) {
+        guard !entry.isDirectory else { return }
+        showBottomDrawer = true
+        bottomDrawerTab = .preview
+        requestPreview(entry: entry, pane: pane, forceLoadLarge: false)
+    }
+
+    public func refreshPreviewForActiveSelection() {
+        guard showBottomDrawer, bottomDrawerTab == .preview else { return }
+        let selected = activePane == .remote ? selectedRemoteEntries : selectedLocalEntries
+        if selected.count == 1, let first = selected.first, !first.isDirectory {
+            requestPreview(entry: first, pane: activePane, forceLoadLarge: false)
+        }
+    }
+
+    public func reloadCurrentPreview(forceLoadLarge: Bool = false) {
+        guard let entry = previewEntry, let pane = previewPane else { return }
+        requestPreview(entry: entry, pane: pane, forceLoadLarge: forceLoadLarge, bypassCache: true)
+    }
+
+    public func requestPreview(
+        entry: FileEntry,
+        pane: ActivePane,
+        forceLoadLarge: Bool = false,
+        bypassCache: Bool = false
+    ) {
+        guard !entry.isDirectory else { return }
+        guard showBottomDrawer, bottomDrawerTab == .preview else { return }
+
+        previewTask?.cancel()
+        previewEntry = entry
+        previewPane = pane
+
+        let ext = URL(fileURLWithPath: entry.name).pathExtension.lowercased()
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "ico"]
+        let isImage = imageExts.contains(ext)
+        let isPDF = ext == "pdf"
+        let maxTextBytes: Int64 = 2 * 1024 * 1024   // 2 MB auto-preview guard
+        let maxMediaBytes: Int64 = 25 * 1024 * 1024 // 25 MB image/PDF guard
+
+        let limit = (isImage || isPDF) ? maxMediaBytes : maxTextBytes
+        if !forceLoadLarge && entry.size > limit {
+            previewContent = .tooLarge(entry: entry, pane: pane, sizeBytes: entry.size)
+            return
+        }
+
+        if pane == .local {
+            let localURL = URL(fileURLWithPath: entry.path)
+            previewLocalURL = localURL
+            previewContent = .loading(fileName: entry.name)
+            previewTask = Task { [weak self] in
+                let content = await Task.detached(priority: .userInitiated) {
+                    Self.buildPreviewContent(from: localURL, isImage: isImage, isPDF: isPDF)
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.previewContent = content
+            }
+        } else {
+            let tab = activeTab
+            guard let client = tab.client, tab.isConnected else {
+                previewContent = .error("Not connected to a remote server.")
+                return
+            }
+
+            let cacheDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("NiscalaSCP-Preview", isDirectory: true)
+                .appendingPathComponent(tab.id.uuidString, isDirectory: true)
+            let safeName = entry.path
+                .replacingOccurrences(of: "/", with: "_")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+            let cachedURL = cacheDir.appendingPathComponent("\(entry.size)-\(safeName.isEmpty ? entry.name : safeName)")
+
+            if !bypassCache, FileManager.default.fileExists(atPath: cachedURL.path) {
+                previewLocalURL = cachedURL
+                previewContent = .loading(fileName: entry.name)
+                previewTask = Task { [weak self] in
+                    let content = await Task.detached(priority: .userInitiated) {
+                        Self.buildPreviewContent(from: cachedURL, isImage: isImage, isPDF: isPDF)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    self?.previewContent = content
+                }
+                return
+            }
+
+            previewContent = .loading(fileName: entry.name)
+            previewTask = Task { [weak self] in
+                do {
+                    try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+                    try await client.download(remotePath: entry.path, localURL: cachedURL) { _ in }
+                    guard !Task.isCancelled else { return }
+                    self?.previewLocalURL = cachedURL
+                    let content = await Task.detached(priority: .userInitiated) {
+                        Self.buildPreviewContent(from: cachedURL, isImage: isImage, isPDF: isPDF)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    self?.previewContent = content
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self?.previewContent = .error(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func buildPreviewContent(from url: URL, isImage: Bool, isPDF: Bool) -> PreviewContent {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else {
+            return .error("Unable to read file metadata.")
+        }
+        let sizeBytes = (attrs[.size] as? Int64) ?? 0
+        let sizeText = ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+
+        if isPDF {
+            return .pdf(url: url)
+        }
+
+        if isImage {
+            if let img = NSImage(contentsOf: url) {
+                let rep = img.representations.first
+                let dims = (rep != nil && rep!.pixelsWide > 0)
+                    ? "\(rep!.pixelsWide) × \(rep!.pixelsHigh) px"
+                    : "\(Int(img.size.width)) × \(Int(img.size.height)) pt"
+                return .image(url: url, pixelSize: dims)
+            }
+            return .binary(sizeText: sizeText, sha256: nil)
+        }
+
+        let maxDisplayBytes = 512 * 1024 // Cap inline text display at 512 KB for smooth scrolling
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return .error("Unable to open file for reading.")
+        }
+        defer { try? handle.close() }
+        let sampleData = (try? handle.read(upToCount: maxDisplayBytes)) ?? Data()
+        let truncated = sizeBytes > Int64(maxDisplayBytes)
+
+        // Binary check: look for NUL byte in sample
+        if sampleData.contains(0x00) {
+            let hash: String?
+            if sizeBytes <= 20 * 1024 * 1024, let full = try? Data(contentsOf: url) {
+                hash = SHA256.hash(data: full).map { String(format: "%02x", $0) }.joined()
+            } else {
+                hash = nil
+            }
+            return .binary(sizeText: sizeText, sha256: hash)
+        }
+
+        if let text = String(data: sampleData, encoding: .utf8) ?? String(data: sampleData, encoding: .isoLatin1) {
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+            return .text(content: text, lineCount: lines, truncated: truncated)
+        }
+
+        return .binary(sizeText: sizeText, sha256: nil)
     }
 
     // MARK: - Local & Remote File Open / Edit & Keep Remote Up to Date

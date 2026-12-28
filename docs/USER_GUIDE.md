@@ -8,7 +8,7 @@ NiscalaSCP is a native macOS dual-pane file transfer client and full-window SSH 
 
 1. Press **`⌘N`** (or click **`+`** in the tab bar) to open **Saved Sessions**.
 2. Select a protocol (**SFTP**, **SCP**, **SSH Terminal**, **FTP**, **FTPS**, **WebDAV**, **Amazon S3**, or **TFTP**).
-3. Organize your hosts into **Host Groups** (e.g. `Production`, `Staging`, `Network`), toggle host sorting between **A–Z** (by name) and **Recent** (by last connected time), or click **Import…** (`⌥⌘I`) to migrate sessions from **Termius** (CSV / SSH Config / JSON), **WinSCP** (`.ini`), **FileZilla** (`sitemanager.xml`), **Cyberduck** (`.duck`), **OpenSSH Config**, **CSV**, or **NiscalaSCP JSON**.
+3. Organize your hosts into collapsible **Host Groups** (e.g. `Production`, `Staging`, `Network`), **Duplicate** any saved host (copies profile + local vault credentials), toggle host sorting between **A–Z** (by name) and **Recent** (by last connected time), or click **Import…** (`⌥⌘I`) to auto-scan and migrate sessions from **Termius**, **WinSCP**, **FileZilla**, **Cyberduck**, **Tabby**, **OpenSSH Config**, **CSV**, or **NiscalaSCP JSON**.
 4. Choose a **Password Source**:
    - **NiscalaSCP Vault** (default): AES-256-GCM encrypted in `~/Library/Application Support/NiscalaSCP/vault.enc`. With **Remember password in Encrypted Vault** checked (default), clicking **Connect** on a saved profile automatically saves your password.
    - **External Password Manager** (never stored on disk): **Bitwarden / Vaultwarden** (`rbw` or `bw` CLI with RAM-only unlock & item browser), **1Password** (`op` CLI with Touch ID), **KeePassXC** (`.kdbx`), **macOS Keychain**, **Unix `pass`**, or any **Custom Command**. Native macOS AutoFill is also supported on Username & Password fields.
@@ -57,6 +57,11 @@ When you connect using the **`SSH Terminal`** protocol, NiscalaSCP hides the Loc
 - **Drag & Drop**: Drag files between **Local ↔ Remote** or directly from **macOS Finder** into the Remote pane — or drop directly onto a specific folder row to transfer inside that folder.
 - **Conflict Resolution**: When a destination file already exists, choose **Overwrite**, **Skip**, **Keep Both (Auto-Rename)**, or **Overwrite if Newer** (with *Apply to all* support).
 - **Transfer Queue**: View live speed (`MB/s`), `ETA`, **Pause/Resume** (byte-offset resume on SFTP & FTP), adjust parallel concurrency (`1x–4x`), or set a bandwidth cap (`512 KB/s` – `10 MB/s`).
+- **Inline Bottom-Drawer File Preview**: Switch the bottom drawer to the **`Preview`** tab (or right-click any file → **Preview in Bottom Panel**) to inspect selected **Local or Remote** files directly inside the window without opening a separate app:
+  - **Text & Code**: Up to 512 KB display cap, line counter, **Copy** button, top-left alignment, and a persistent **Wrap** toggle (word wrap on/off).
+  - **Images & PDFs**: Displays `NSImage` with pixel dimensions and inline scrollable `PDFKit` preview.
+  - **Binary Files**: Shows file size, permissions, owner/group, and optional SHA-256 hash.
+  - **Lazy Fetch & Size Guards**: Remote files are only downloaded when the bottom drawer is open on the `Preview` tab and cached temporarily. Large files (>2 MB text / >25 MB media) prompt with a 1-click **Load Preview Anyway** button.
 - **Quick Look (`⌘Y`)**: Preview selected **Local or Remote** files (images, PDFs, JSON, YAML, code, logs) instantly.
 - **Side-by-Side File Diff**: Right-click any file → **Compare with Local / Remote…** (or select one file in each pane → **File Actions → Compare Selected Files**) to inspect line-by-line additions, removals, and modifications with 1-click Upload/Download.
 

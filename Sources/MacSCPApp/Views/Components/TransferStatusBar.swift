@@ -89,8 +89,15 @@ struct BottomPanelView: View {
                 EmbeddedTerminalView(appState: appState)
             case .queue:
                 queueListView
+            case .preview:
+                FilePreviewView(appState: appState)
             case .logs:
                 logListView
+            }
+        }
+        .onChange(of: appState.bottomDrawerTab) { _, newTab in
+            if newTab == .preview {
+                appState.refreshPreviewForActiveSelection()
             }
         }
         .background(appState.bottomDrawerTab == .terminal ? MaterialTheme.terminalBackground : MaterialTheme.surfaceCard)
@@ -303,6 +310,7 @@ struct TransferStatusBar: View {
                 label: appState.transferQueue.isEmpty ? "Queue" : "Queue (\(appState.transferQueue.count))",
                 icon: "list.bullet.below.rectangle"
             )
+            statusTogglePill(tab: .preview, label: "Preview", icon: "doc.text.magnifyingglass")
             statusTogglePill(tab: .logs, label: "Log", icon: "text.alignleft")
         }
         .padding(.horizontal, 14)
@@ -331,6 +339,9 @@ struct TransferStatusBar: View {
         } else {
             appState.bottomDrawerTab = tab
             appState.showBottomDrawer = true
+            if tab == .preview {
+                appState.refreshPreviewForActiveSelection()
+            }
         }
     }
 }

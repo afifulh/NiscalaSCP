@@ -26,6 +26,8 @@ struct FilePaneView: View {
     let onTransferSelected: ([FileEntry]) -> Void
     let onOpenFile: ((FileEntry) -> Void)?
     var onQuickLook: ((FileEntry) -> Void)? = nil
+    var onPreviewInPanel: ((FileEntry) -> Void)? = nil
+    var onSelectionSingleFile: ((FileEntry) -> Void)? = nil
     var onCompare: ((FileEntry) -> Void)? = nil
     var onCopyPath: ((FileEntry) -> Void)? = nil
     var onCopySCPCommand: ((FileEntry) -> Void)? = nil
@@ -152,6 +154,11 @@ struct FilePaneView: View {
                                 onOpenFile(first)
                             }
                         }
+                        if let onPreviewInPanel {
+                            Button("Preview in Bottom Panel") {
+                                onPreviewInPanel(first)
+                            }
+                        }
                         if let onQuickLook {
                             Button("Quick Look (⌘Y)") {
                                 onQuickLook(first)
@@ -244,6 +251,12 @@ struct FilePaneView: View {
             .onChange(of: selection) { _, newSelection in
                 if !newSelection.isEmpty {
                     onActivate()
+                    if newSelection.count == 1,
+                       let onlyID = newSelection.first,
+                       let entry = entries.first(where: { $0.id == onlyID }),
+                       !entry.isDirectory {
+                        onSelectionSingleFile?(entry)
+                    }
                 }
             }
             .onDrop(of: [.fileURL, .plainText], isTargeted: $isDropTargeted) { providers in
