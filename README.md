@@ -57,4 +57,4 @@ open build/NiscalaSCP.app
 
 ## License
 
-MIT © 2026 afifulh
+[MIT + No Capture License (MITNC-1.1)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.1`) © 2026 afifulh

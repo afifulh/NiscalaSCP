@@ -53,7 +53,7 @@ struct AboutSheet: View {
                 Link("GitHub: afifulh/NiscalaSCP", destination: URL(string: "https://github.com/afifulh/NiscalaSCP")!)
                     .font(.caption)
                 Spacer()
-                Text("MIT License © 2026 afifulh")
+                Text("MITNC-1.1 License © 2026 afifulh")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
