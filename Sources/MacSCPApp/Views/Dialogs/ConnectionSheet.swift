@@ -179,7 +179,7 @@ struct ConnectionSheet: View {
                     Section("General") {
                         TextField("Session Name (optional)", text: $name)
                         HStack {
-                            TextField("Host Group (e.g. Production, Staging)", text: $group)
+                            TextField("Host Group", text: $group)
                             if !appState.existingGroups.isEmpty {
                                 Menu {
                                     ForEach(appState.existingGroups, id: \.self) { g in
