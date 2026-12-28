@@ -68,13 +68,27 @@ struct ConnectionSheet: View {
 
         let dict = Dictionary(grouping: filtered, by: \.normalizedGroup)
         let sortedKeys = dict.keys.sorted { lhs, rhs in
+            if appState.hostSortMode == .lastConnected {
+                let lhsLatest = (dict[lhs] ?? []).compactMap(\.lastConnectedAt).max() ?? .distantPast
+                let rhsLatest = (dict[rhs] ?? []).compactMap(\.lastConnectedAt).max() ?? .distantPast
+                if lhsLatest != rhsLatest {
+                    return lhsLatest > rhsLatest
+                }
+            }
             if lhs == "Ungrouped" { return false }
             if rhs == "Ungrouped" { return true }
             return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
         }
         return sortedKeys.map { key in
-            let sortedItems = (dict[key] ?? []).sorted {
-                $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending
+            let sortedItems = (dict[key] ?? []).sorted { lhs, rhs in
+                if appState.hostSortMode == .lastConnected {
+                    let lDate = lhs.lastConnectedAt ?? .distantPast
+                    let rDate = rhs.lastConnectedAt ?? .distantPast
+                    if lDate != rDate {
+                        return lDate > rDate
+                    }
+                }
+                return lhs.displayTitle.localizedCaseInsensitiveCompare(rhs.displayTitle) == .orderedAscending
             }
             return (group: key, items: sortedItems)
         }
@@ -88,6 +102,22 @@ struct ConnectionSheet: View {
                     Text("Saved Sessions")
                         .font(.headline)
                     Spacer()
+                    Button {
+                        appState.hostSortMode = appState.hostSortMode == .name ? .lastConnected : .name
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: appState.hostSortMode == .name ? "textformat.abc" : "clock.arrow.circlepath")
+                                .font(.caption)
+                            Text(appState.hostSortMode == .name ? "A–Z" : "Recent")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(MaterialTheme.surfaceContainerHigh, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Sort hosts by Name (A–Z) or Last Connected")
+
                     Button {
                         resetForm()
                     } label: {
@@ -499,7 +529,8 @@ struct ConnectionSheet: View {
             jumpHost: jumpHost.trimmingCharacters(in: .whitespacesAndNewlines),
             sshTunnels: sshTunnels,
             isNetworkDevice: isNetworkDevice,
-            allowLegacySSH: allowLegacySSH
+            allowLegacySSH: allowLegacySSH,
+            lastConnectedAt: appState.profiles.first(where: { $0.id == selectedProfileID })?.lastConnectedAt
         )
     }
 

@@ -203,7 +203,10 @@ struct EmbeddedTerminalView: View {
             NativeTerminalView(
                 session: appState.terminal,
                 sessionVersion: appState.terminal.sessionVersion,
-                fontSize: appState.terminalFontSize
+                fontSize: appState.terminalFontSize,
+                useControlHBackspace: appState.activeProfile?.isNetworkDevice == true
+                    || appState.activeProfile?.protocolType == .ssh
+                    || appState.activeProfile?.protocolType == .scp
             )
             .background(MaterialTheme.terminalBackground)
         }

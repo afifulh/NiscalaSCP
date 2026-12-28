@@ -102,6 +102,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var sshTunnels: [SSHTunnelRule]
     public var isNetworkDevice: Bool
     public var allowLegacySSH: Bool
+    public var lastConnectedAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -122,7 +123,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         jumpHost: String = "",
         sshTunnels: [SSHTunnelRule] = [],
         isNetworkDevice: Bool = false,
-        allowLegacySSH: Bool = false
+        allowLegacySSH: Bool = false,
+        lastConnectedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -143,12 +145,13 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.sshTunnels = sshTunnels
         self.isNetworkDevice = isNetworkDevice
         self.allowLegacySSH = allowLegacySSH
+        self.lastConnectedAt = lastConnectedAt
     }
 
     // Backward-compatible decoder so existing profiles.json without newer fields still load cleanly
     private enum CodingKeys: String, CodingKey {
         case id, name, group, protocolType, host, port, username, authMethod
-        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource, jumpHost, sshTunnels, isNetworkDevice, allowLegacySSH
+        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource, jumpHost, sshTunnels, isNetworkDevice, allowLegacySSH, lastConnectedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,6 +175,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.sshTunnels = try c.decodeIfPresent([SSHTunnelRule].self, forKey: .sshTunnels) ?? []
         self.isNetworkDevice = try c.decodeIfPresent(Bool.self, forKey: .isNetworkDevice) ?? false
         self.allowLegacySSH = try c.decodeIfPresent(Bool.self, forKey: .allowLegacySSH) ?? false
+        self.lastConnectedAt = try c.decodeIfPresent(Date.self, forKey: .lastConnectedAt)
     }
 
     public var normalizedGroup: String {

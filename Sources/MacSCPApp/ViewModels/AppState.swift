@@ -48,6 +48,20 @@ private struct QueuedTransferContext {
     let client: any RemoteFileSystem
 }
 
+public enum HostSortMode: String, CaseIterable, Identifiable, Sendable {
+    case name
+    case lastConnected
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .name: return "Name"
+        case .lastConnected: return "Last Connected"
+        }
+    }
+}
+
 public struct TerminalSnippet: Identifiable, Codable, Hashable, Sendable {
     public let id: UUID
     public var title: String
@@ -80,6 +94,7 @@ public final class AppState {
     private static let restoreSessionKey = "niscalascp.restoreLastSession"
     private static let lastLocalPathKey = "niscalascp.lastLocalPath"
     private static let lastOpenProfileIDsKey = "niscalascp.lastOpenProfileIDs"
+    private static let hostSortModeKey = "niscalascp.hostSortMode"
 
     // Appearance
     public var appearanceMode: AppearanceMode {
@@ -121,6 +136,11 @@ public final class AppState {
     public var restoreLastSession: Bool {
         didSet {
             UserDefaults.standard.set(restoreLastSession, forKey: Self.restoreSessionKey)
+        }
+    }
+    public var hostSortMode: HostSortMode {
+        didSet {
+            UserDefaults.standard.set(hostSortMode.rawValue, forKey: Self.hostSortModeKey)
         }
     }
     private var hasRestoredSession = false
@@ -230,6 +250,9 @@ public final class AppState {
         } else {
             self.restoreLastSession = UserDefaults.standard.bool(forKey: Self.restoreSessionKey)
         }
+
+        let savedHostSort = UserDefaults.standard.string(forKey: Self.hostSortModeKey) ?? HostSortMode.name.rawValue
+        self.hostSortMode = HostSortMode(rawValue: savedHostSort) ?? .name
 
         if self.restoreLastSession,
            let savedLocal = UserDefaults.standard.string(forKey: Self.lastLocalPathKey),
@@ -794,6 +817,13 @@ public final class AppState {
             }
 
             log("Connected to \(profile.displayTitle) (remote path: \(targetTab.remotePath))")
+            // Record lastConnectedAt for saved profiles
+            if var saved = profiles.first(where: { $0.id == profile.id }) {
+                saved.lastConnectedAt = Date()
+                if let updated = try? profileStore.upsert(saved) {
+                    profiles = updated
+                }
+            }
             await refreshRemote(for: targetTab)
             if profile.protocolType == .sftp || profile.protocolType == .scp || profile.protocolType == .ssh {
                 showBottomDrawer = true

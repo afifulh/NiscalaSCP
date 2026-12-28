@@ -54,7 +54,10 @@ public final class RemoteSessionTab: Identifiable {
 
     public func startKeepAlive() {
         stopKeepAlive()
-        guard let client, profile?.protocolType == .sftp || profile?.protocolType == .scp else { return }
+        guard let client,
+              let profile,
+              profile.protocolType == .sftp,
+              !profile.isNetworkDevice else { return }
         keepAliveTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))

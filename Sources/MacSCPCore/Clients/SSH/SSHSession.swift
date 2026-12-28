@@ -50,8 +50,10 @@ final class SSHSession {
         }
 
         try authenticate(session: sess, profile: profile, credentials: credentials)
-        // Enable SSH keep-alive every 30 seconds to prevent idle disconnects
-        macscp_ssh_keepalive_config(sess, 1, 30)
+        // Enable SSH keep-alive every 30 seconds (want_reply=0 so network switches don't reject keepalive)
+        if !profile.isNetworkDevice {
+            macscp_ssh_keepalive_config(sess, 0, 30)
+        }
     }
 
     func sendKeepAlive() -> Bool {

@@ -6,6 +6,7 @@ struct NativeTerminalView: NSViewRepresentable {
     let session: EmbeddedTerminalSession
     let sessionVersion: Int
     var fontSize: CGFloat = 12.5
+    var useControlHBackspace: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(session: session)
@@ -34,6 +35,7 @@ struct NativeTerminalView: NSViewRepresentable {
         scrollView.documentView = textView
         context.coordinator.textView = textView
         textView.setTerminalFontSize(fontSize)
+        textView.useControlHBackspace = useControlHBackspace
         context.coordinator.bind(to: session, version: sessionVersion)
         return scrollView
     }
@@ -41,6 +43,7 @@ struct NativeTerminalView: NSViewRepresentable {
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         if let tv = context.coordinator.textView {
             tv.setTerminalFontSize(fontSize)
+            tv.useControlHBackspace = useControlHBackspace
         }
         if context.coordinator.currentSessionID != session.id || context.coordinator.lastSessionVersion != sessionVersion {
             context.coordinator.bind(to: session, version: sessionVersion)
@@ -90,6 +93,7 @@ struct NativeTerminalView: NSViewRepresentable {
 final class TerminalNSTextView: NSTextView {
     var onSendData: ((Data) -> Void)?
     var onResizeGrid: ((UInt16, UInt16) -> Void)?
+    var useControlHBackspace: Bool = false
 
     private var currentFontSize: CGFloat = 12.5
     private var baseFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
@@ -366,8 +370,8 @@ final class TerminalNSTextView: NSTextView {
         switch event.keyCode {
         case 36, 76: // Return / Enter
             onSendData?(Data([0x0D]))
-        case 51: // Backspace
-            onSendData?(Data([0x7F]))
+        case 51: // Backspace (^H for network switches, ^? for POSIX shells)
+            onSendData?(Data([useControlHBackspace ? 0x08 : 0x7F]))
         case 117: // Forward Delete
             onSendData?(Data("\u{1B}[3~".utf8))
         case 48: // Tab
@@ -453,8 +457,19 @@ final class TerminalNSTextView: NSTextView {
                         escapeBuffer.removeAll(keepingCapacity: true)
                     } else if byte == 0x5B { // '[' -> CSI sequence, keep collecting
                         continue
+                    } else if byte == 0x45 || byte == 0x44 { // 'E' (NEL) or 'D' (IND) -> newline (used by HPE/Aruba switches)
+                        inEscape = false
+                        escapeBuffer.removeAll(keepingCapacity: true)
+                        if isAlternateScreen {
+                            altScreen.newLine()
+                        } else {
+                            cursorLocation = storage.length
+                            appendAttributed("\n", in: storage)
+                            lineStartLocation = storage.length
+                            cursorLocation = storage.length
+                        }
                     } else {
-                        // 2-byte ESC sequence, ignore
+                        // Other 2-byte ESC sequence, ignore
                         inEscape = false
                         escapeBuffer.removeAll(keepingCapacity: true)
                     }
@@ -607,6 +622,11 @@ final class TerminalNSTextView: NSTextView {
             let mode = params.first ?? 0
             if mode == 0, cursorLocation < storage.length {
                 storage.deleteCharacters(in: NSRange(location: cursorLocation, length: storage.length - cursorLocation))
+            } else if mode == 1, cursorLocation > lineStartLocation {
+                let count = min(cursorLocation, storage.length) - lineStartLocation
+                if count > 0 {
+                    storage.replaceCharacters(in: NSRange(location: lineStartLocation, length: count), with: makeAttributed(String(repeating: " ", count: count)))
+                }
             } else if mode == 2, lineStartLocation <= storage.length {
                 storage.deleteCharacters(in: NSRange(location: lineStartLocation, length: storage.length - lineStartLocation))
                 cursorLocation = lineStartLocation
@@ -617,12 +637,44 @@ final class TerminalNSTextView: NSTextView {
                 storage.setAttributedString(NSAttributedString(string: ""))
                 lineStartLocation = 0
                 cursorLocation = 0
+            } else if mode == 0, cursorLocation < storage.length {
+                storage.deleteCharacters(in: NSRange(location: cursorLocation, length: storage.length - cursorLocation))
+            }
+        case "H", "f": // Cursor Position (used heavily by HPE/Aruba & Cisco switches in normal mode)
+            let col = params.count >= 2 ? max(1, params[1]) : 1
+            if col == 1 {
+                if cursorLocation > lineStartLocation {
+                    cursorLocation = storage.length
+                    appendAttributed("\n", in: storage)
+                    lineStartLocation = storage.length
+                    cursorLocation = storage.length
+                } else {
+                    cursorLocation = lineStartLocation
+                }
+            } else {
+                let targetOffset = lineStartLocation + (col - 1)
+                if targetOffset > storage.length {
+                    appendAttributed(String(repeating: " ", count: targetOffset - storage.length), in: storage)
+                }
+                cursorLocation = min(storage.length, targetOffset)
+            }
+        case "P": // Delete Character (DCH — used by switches on Backspace)
+            let n = max(1, params.first ?? 1)
+            if cursorLocation < storage.length {
+                let delLen = min(n, storage.length - cursorLocation)
+                storage.deleteCharacters(in: NSRange(location: cursorLocation, length: delLen))
+            }
+        case "X": // Erase Character (ECH)
+            let n = max(1, params.first ?? 1)
+            if cursorLocation < storage.length {
+                let eraseLen = min(n, storage.length - cursorLocation)
+                storage.replaceCharacters(in: NSRange(location: cursorLocation, length: eraseLen), with: makeAttributed(String(repeating: " ", count: eraseLen)))
             }
         case "D": // Cursor left
-            let n = params.first ?? 1
+            let n = max(1, params.first ?? 1)
             cursorLocation = max(lineStartLocation, cursorLocation - n)
         case "C": // Cursor right
-            let n = params.first ?? 1
+            let n = max(1, params.first ?? 1)
             cursorLocation = min(storage.length, cursorLocation + n)
         case "G": // Cursor horizontal absolute
             let col = max(1, params.first ?? 1) - 1
