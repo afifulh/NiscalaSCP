@@ -1,0 +1,454 @@
+import AppKit
+import SwiftUI
+
+struct NativeTerminalView: NSViewRepresentable {
+    let session: EmbeddedTerminalSession
+    let sessionVersion: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(session: session)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.appearance = NSAppearance(named: .darkAqua)
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = MaterialTheme.terminalBackgroundNS
+
+        let textView = TerminalNSTextView()
+        textView.delegate = context.coordinator
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+
+        scrollView.documentView = textView
+        context.coordinator.textView = textView
+        context.coordinator.bind(to: session, version: sessionVersion)
+        return scrollView
+    }
+
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        if context.coordinator.currentSessionID != session.id || context.coordinator.lastSessionVersion != sessionVersion {
+            context.coordinator.bind(to: session, version: sessionVersion)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        weak var currentSession: EmbeddedTerminalSession?
+        var currentSessionID: UUID?
+        weak var textView: TerminalNSTextView?
+        var lastSessionVersion: Int = -1
+
+        init(session: EmbeddedTerminalSession) {
+            self.currentSession = session
+        }
+
+        func bind(to session: EmbeddedTerminalSession, version: Int) {
+            // Detach previous tab's session callback
+            if let prev = currentSession, prev.id != session.id {
+                prev.onReceiveBytes = nil
+            }
+            currentSession = session
+            currentSessionID = session.id
+            lastSessionVersion = version
+
+            textView?.onSendData = { [weak session] data in
+                session?.sendData(data)
+            }
+            textView?.onResizeGrid = { [weak session] rows, cols in
+                session?.resize(rows: rows, cols: cols)
+            }
+
+            textView?.resetScreen()
+            let snapshot = session.snapshotTranscript()
+            if !snapshot.isEmpty {
+                textView?.processPTYBytes(snapshot)
+            }
+
+            session.onReceiveBytes = { [weak self] data in
+                self?.textView?.processPTYBytes(data)
+            }
+        }
+    }
+}
+
+final class TerminalNSTextView: NSTextView {
+    var onSendData: ((Data) -> Void)?
+    var onResizeGrid: ((UInt16, UInt16) -> Void)?
+
+    private let baseFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    private let boldFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+
+    private var currentForeground: NSColor = MaterialTheme.terminalForegroundNS
+    private var isBold = false
+    private var lineStartLocation: Int = 0
+    private var cursorLocation: Int = 0
+    private var escapeBuffer = Data()
+    private var inEscape = false
+    private var inOSC = false
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        configureAppearance()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureAppearance()
+    }
+
+    convenience init() {
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        textStorage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: 800, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layoutManager.addTextContainer(container)
+        self.init(frame: .zero, textContainer: container)
+    }
+
+    private func configureAppearance() {
+        appearance = NSAppearance(named: .darkAqua)
+        isEditable = false
+        isSelectable = true
+        isRichText = true
+        allowsUndo = false
+        usesFindBar = true
+        backgroundColor = MaterialTheme.terminalBackgroundNS
+        insertionPointColor = NSColor(srgbRed: 0.54, green: 0.71, blue: 0.98, alpha: 1.0)
+        textContainerInset = NSSize(width: 10, height: 8)
+        font = baseFont
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        super.mouseDown(with: event)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        reportGridSize()
+    }
+
+    private func reportGridSize() {
+        guard let scroll = enclosingScrollView else { return }
+        let visible = scroll.contentSize
+        let charWidth = ("M" as NSString).size(withAttributes: [.font: baseFont]).width
+        let lineHeight = baseFont.ascender - baseFont.descender + baseFont.leading + 2
+        guard charWidth > 0, lineHeight > 0 else { return }
+        let cols = UInt16(max(20, Int((visible.width - 16) / charWidth)))
+        let rows = UInt16(max(4, Int((visible.height - 12) / lineHeight)))
+        onResizeGrid?(rows, cols)
+    }
+
+    // Intercept Cmd+C, Cmd+V, Cmd+K, and Ctrl+<key> before AppKit menu shortcuts swallow them
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self else {
+            return super.performKeyEquivalent(with: event)
+        }
+
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        if mods == .command {
+            if let chars = event.charactersIgnoringModifiers?.lowercased() {
+                switch chars {
+                case "c":
+                    if selectedRange().length > 0 {
+                        copy(self)
+                        return true
+                    }
+                    return false
+                case "v":
+                    if let pasted = NSPasteboard.general.string(forType: .string) {
+                        onSendData?(Data(pasted.utf8))
+                        return true
+                    }
+                case "k":
+                    resetScreen()
+                    return true
+                case "a":
+                    selectAll(self)
+                    return true
+                default:
+                    break
+                }
+            }
+        }
+
+        if mods.contains(.control), let raw = event.charactersIgnoringModifiers?.lowercased(), let scalar = raw.unicodeScalars.first {
+            if scalar.value >= 97 && scalar.value <= 122 { // Ctrl+A .. Ctrl+Z (Ctrl+C = 0x03)
+                let ctrlByte = UInt8(scalar.value - 96)
+                onSendData?(Data([ctrlByte]))
+                return true
+            }
+        }
+
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        // Control keys (Ctrl+C = 0x03, Ctrl+D = 0x04, Ctrl+Z = 0x1A, Ctrl+L = 0x0C, etc.)
+        if mods.contains(.control) {
+            if let chars = event.charactersIgnoringModifiers?.lowercased(), let scalar = chars.unicodeScalars.first {
+                if scalar.value >= 97 && scalar.value <= 122 {
+                    let ctrlByte = UInt8(scalar.value - 96)
+                    onSendData?(Data([ctrlByte]))
+                    return
+                }
+                if chars == "[" {
+                    onSendData?(Data([0x1B]))
+                    return
+                }
+                if chars == "\\" {
+                    onSendData?(Data([0x1C]))
+                    return
+                }
+            }
+        }
+
+        switch event.keyCode {
+        case 36, 76: // Return / Enter
+            onSendData?(Data([0x0D]))
+        case 51: // Backspace
+            onSendData?(Data([0x7F]))
+        case 117: // Forward Delete
+            onSendData?(Data("\u{1B}[3~".utf8))
+        case 48: // Tab
+            onSendData?(Data([0x09]))
+        case 53: // Escape
+            onSendData?(Data([0x1B]))
+        case 126: // Up Arrow
+            onSendData?(Data("\u{1B}[A".utf8))
+        case 125: // Down Arrow
+            onSendData?(Data("\u{1B}[B".utf8))
+        case 123: // Left Arrow
+            onSendData?(Data("\u{1B}[D".utf8))
+        case 124: // Right Arrow
+            onSendData?(Data("\u{1B}[C".utf8))
+        case 115: // Home
+            onSendData?(Data("\u{1B}[H".utf8))
+        case 119: // End
+            onSendData?(Data("\u{1B}[F".utf8))
+        default:
+            if let chars = event.characters, !chars.isEmpty {
+                onSendData?(Data(chars.utf8))
+            }
+        }
+    }
+
+    // MARK: - PTY Output Rendering (ANSI SGR + Basic Cursor/Line Editing)
+
+    func resetScreen() {
+        textStorage?.setAttributedString(NSAttributedString(string: ""))
+        lineStartLocation = 0
+        cursorLocation = 0
+        currentForeground = MaterialTheme.terminalForegroundNS
+        isBold = false
+        inEscape = false
+        inOSC = false
+        escapeBuffer.removeAll()
+    }
+
+    func processPTYBytes(_ data: Data) {
+        guard let storage = textStorage else { return }
+        storage.beginEditing()
+
+        var plainBuffer: [UInt8] = []
+
+        func flushPlain() {
+            guard !plainBuffer.isEmpty else { return }
+            let text = String(decoding: plainBuffer, as: UTF8.self)
+            plainBuffer.removeAll(keepingCapacity: true)
+            insertOrOverwrite(text, in: storage)
+        }
+
+        for byte in data {
+            if inOSC {
+                if byte == 0x07 { // BEL ends OSC
+                    inOSC = false
+                    escapeBuffer.removeAll(keepingCapacity: true)
+                } else if byte == 0x5C, escapeBuffer.last == 0x1B { // ST (ESC \)
+                    inOSC = false
+                    escapeBuffer.removeAll(keepingCapacity: true)
+                } else {
+                    escapeBuffer.append(byte)
+                    if escapeBuffer.count > 256 {
+                        inOSC = false
+                        escapeBuffer.removeAll(keepingCapacity: true)
+                    }
+                }
+                continue
+            }
+
+            if inEscape {
+                escapeBuffer.append(byte)
+                if escapeBuffer.count == 1 {
+                    if byte == 0x5D { // ']' -> OSC sequence
+                        inEscape = false
+                        inOSC = true
+                        escapeBuffer.removeAll(keepingCapacity: true)
+                    } else if byte == 0x5B { // '[' -> CSI sequence, keep collecting
+                        continue
+                    } else {
+                        // 2-byte ESC sequence, ignore
+                        inEscape = false
+                        escapeBuffer.removeAll(keepingCapacity: true)
+                    }
+                } else {
+                    // CSI final byte is in 0x40...0x7E
+                    if byte >= 0x40 && byte <= 0x7E {
+                        let seq = String(decoding: escapeBuffer, as: UTF8.self)
+                        inEscape = false
+                        escapeBuffer.removeAll(keepingCapacity: true)
+                        handleCSI(seq, in: storage)
+                    } else if escapeBuffer.count > 64 {
+                        inEscape = false
+                        escapeBuffer.removeAll(keepingCapacity: true)
+                    }
+                }
+                continue
+            }
+
+            switch byte {
+            case 0x1B: // ESC
+                flushPlain()
+                inEscape = true
+                escapeBuffer.removeAll(keepingCapacity: true)
+            case 0x07: // BEL
+                flushPlain()
+            case 0x08: // BS (Backspace)
+                flushPlain()
+                if cursorLocation > lineStartLocation {
+                    cursorLocation -= 1
+                }
+            case 0x0D: // CR (Carriage Return)
+                flushPlain()
+                cursorLocation = lineStartLocation
+            case 0x0A: // LF (Newline)
+                flushPlain()
+                cursorLocation = storage.length
+                appendAttributed("\n", in: storage)
+                lineStartLocation = storage.length
+                cursorLocation = storage.length
+            default:
+                plainBuffer.append(byte)
+            }
+        }
+
+        flushPlain()
+
+        // Cap scrollback to keep memory & rendering fast
+        let maxLen = 80_000
+        if storage.length > maxLen {
+            let trim = storage.length - maxLen
+            storage.deleteCharacters(in: NSRange(location: 0, length: trim))
+            lineStartLocation = max(0, lineStartLocation - trim)
+            cursorLocation = max(0, cursorLocation - trim)
+        }
+
+        storage.endEditing()
+        scrollToEndOfDocument(nil)
+    }
+
+    private func insertOrOverwrite(_ text: String, in storage: NSTextStorage) {
+        let attr = makeAttributed(text)
+        let len = attr.length
+        if cursorLocation < storage.length {
+            let available = storage.length - cursorLocation
+            let replaceLen = min(available, len)
+            storage.replaceCharacters(in: NSRange(location: cursorLocation, length: replaceLen), with: attr)
+            cursorLocation += len
+        } else {
+            storage.append(attr)
+            cursorLocation = storage.length
+        }
+    }
+
+    private func appendAttributed(_ text: String, in storage: NSTextStorage) {
+        storage.append(makeAttributed(text))
+    }
+
+    private func makeAttributed(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .font: isBold ? boldFont : baseFont,
+            .foregroundColor: currentForeground
+        ])
+    }
+
+    private func handleCSI(_ seq: String, in storage: NSTextStorage) {
+        // seq starts with "[" and ends with final command char
+        guard seq.count >= 2 else { return }
+        let cmd = seq.last!
+        let paramsStr = String(seq.dropFirst().dropLast())
+        let params = paramsStr.split(separator: ";").compactMap { Int($0) }
+
+        switch cmd {
+        case "m": // SGR (colors & bold)
+            applySGR(params.isEmpty ? [0] : params)
+        case "K": // Erase in line
+            let mode = params.first ?? 0
+            if mode == 0, cursorLocation < storage.length {
+                storage.deleteCharacters(in: NSRange(location: cursorLocation, length: storage.length - cursorLocation))
+            } else if mode == 2, lineStartLocation <= storage.length {
+                storage.deleteCharacters(in: NSRange(location: lineStartLocation, length: storage.length - lineStartLocation))
+                cursorLocation = lineStartLocation
+            }
+        case "J": // Erase in display (clear screen)
+            let mode = params.first ?? 0
+            if mode == 2 || mode == 3 {
+                storage.setAttributedString(NSAttributedString(string: ""))
+                lineStartLocation = 0
+                cursorLocation = 0
+            }
+        case "D": // Cursor left
+            let n = params.first ?? 1
+            cursorLocation = max(lineStartLocation, cursorLocation - n)
+        case "C": // Cursor right
+            let n = params.first ?? 1
+            cursorLocation = min(storage.length, cursorLocation + n)
+        case "G": // Cursor horizontal absolute
+            let col = max(1, params.first ?? 1) - 1
+            cursorLocation = min(storage.length, lineStartLocation + col)
+        default:
+            break
+        }
+    }
+
+    private func applySGR(_ codes: [Int]) {
+        for code in codes {
+            switch code {
+            case 0:
+                currentForeground = MaterialTheme.terminalForegroundNS
+                isBold = false
+            case 1:
+                isBold = true
+            case 22:
+                isBold = false
+            case 30: currentForeground = NSColor(srgbRed: 0.45, green: 0.48, blue: 0.55, alpha: 1.0)
+            case 31, 91: currentForeground = NSColor(srgbRed: 0.98, green: 0.45, blue: 0.45, alpha: 1.0)
+            case 32, 92: currentForeground = NSColor(srgbRed: 0.46, green: 0.87, blue: 0.55, alpha: 1.0)
+            case 33, 93: currentForeground = NSColor(srgbRed: 0.98, green: 0.83, blue: 0.42, alpha: 1.0)
+            case 34, 94: currentForeground = NSColor(srgbRed: 0.52, green: 0.72, blue: 0.99, alpha: 1.0)
+            case 35, 95: currentForeground = NSColor(srgbRed: 0.83, green: 0.62, blue: 0.99, alpha: 1.0)
+            case 36, 96: currentForeground = NSColor(srgbRed: 0.44, green: 0.87, blue: 0.92, alpha: 1.0)
+            case 37, 97, 39: currentForeground = MaterialTheme.terminalForegroundNS
+            case 90: currentForeground = NSColor(srgbRed: 0.58, green: 0.62, blue: 0.69, alpha: 1.0)
+            default:
+                break
+            }
+        }
+    }
+}

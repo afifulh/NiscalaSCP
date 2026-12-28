@@ -1,0 +1,441 @@
+import MacSCPCore
+import SwiftUI
+
+struct MainWindowView: View {
+    @Bindable var appState: AppState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SessionTabBar(appState: appState)
+
+            VSplitView {
+                HSplitView {
+                    // Left Pane Card: Local macOS Filesystem
+                    VStack(spacing: 0) {
+                        PathBarView(
+                            title: "LOCAL",
+                            badge: nil,
+                            path: $appState.localPath,
+                            onSubmit: { appState.navigateLocal(to: $0) },
+                            onUp: { appState.navigateLocalUp() },
+                            onRefresh: { appState.refreshLocal() }
+                        )
+                        Divider()
+                        if appState.showLocalFilter {
+                            paneFilterBar(text: $appState.localFilterText) {
+                                appState.showLocalFilter = false
+                                appState.localFilterText = ""
+                            }
+                            Divider()
+                        }
+                        FilePaneView(
+                            pane: .local,
+                            currentPath: appState.localPath,
+                            entries: appState.filteredLocalEntries,
+                            selection: $appState.localSelection,
+                            isLoading: appState.localLoading,
+                            isActive: appState.activePane == .local,
+                            supportsChmod: true,
+                            supportsChown: true,
+                            onActivate: { appState.activePane = .local },
+                            onOpenDirectory: { appState.navigateLocal(to: $0.path) },
+                            onTransferSelected: { appState.uploadLocalEntries($0) },
+                            onEditRemote: nil,
+                            onNewFolder: { appState.pendingNewFolderPane = .local },
+                            onRename: { appState.pendingRenameItem = (.local, $0) },
+                            onChmod: { appState.pendingChmodItem = (.local, $0) },
+                            onChown: { appState.pendingChownItem = (.local, $0) },
+                            onDelete: { appState.pendingDelete = (.local, $0) },
+                            onDropItems: { lines in
+                                handleDropOnLocal(lines)
+                            },
+                            onDropFinderURLs: { urls in
+                                appState.copyFinderURLsToLocal(urls)
+                                return true
+                            }
+                        )
+                    }
+                    .background(MaterialTheme.surfaceCard)
+                    .clipShape(RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius)
+                            .stroke(
+                                appState.activePane == .local ? MaterialTheme.primary.opacity(0.45) : MaterialTheme.outlineVariant,
+                                lineWidth: appState.activePane == .local ? 1.5 : 1
+                            )
+                    )
+                    .padding(.trailing, 4)
+                    .frame(minWidth: 380)
+
+                    // Right Pane Card: Remote Server Filesystem
+                    VStack(spacing: 0) {
+                        PathBarView(
+                            title: "REMOTE",
+                            badge: appState.activeProfile?.protocolType.displayName,
+                            path: $appState.remotePath,
+                            onSubmit: { path in Task { await appState.navigateRemote(to: path) } },
+                            onUp: { Task { await appState.navigateRemoteUp() } },
+                            onRefresh: { Task { await appState.refreshRemote() } }
+                        )
+                        Divider()
+
+                        if appState.isConnected {
+                            if appState.showRemoteFilter {
+                                paneFilterBar(text: $appState.remoteFilterText) {
+                                    appState.showRemoteFilter = false
+                                    appState.remoteFilterText = ""
+                                }
+                                Divider()
+                            }
+                            remoteConnectedPane
+                        } else {
+                            remoteDisconnectedPlaceholder
+                        }
+                    }
+                    .background(MaterialTheme.surfaceCard)
+                    .clipShape(RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius)
+                            .stroke(
+                                appState.activePane == .remote ? MaterialTheme.primary.opacity(0.45) : MaterialTheme.outlineVariant,
+                                lineWidth: appState.activePane == .remote ? 1.5 : 1
+                            )
+                    )
+                    .padding(.leading, 4)
+                    .frame(minWidth: 380)
+                }
+                .frame(minHeight: 300)
+                .padding(.bottom, appState.showBottomDrawer ? 4 : 0)
+
+                if appState.showBottomDrawer {
+                    BottomPanelView(appState: appState)
+                        .padding(.top, 4)
+                        .frame(minHeight: 170, idealHeight: 230)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+
+            TransferStatusBar(appState: appState)
+        }
+        .background(MaterialTheme.surfaceBackground)
+        .tint(MaterialTheme.primary)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    appState.showConnectionSheet = true
+                } label: {
+                    Label("Connect", systemImage: "plus.circle")
+                }
+                .help("New Connection / Saved Sessions (⌘N)")
+
+                if appState.isConnected {
+                    Button {
+                        Task { await appState.disconnect() }
+                    } label: {
+                        Label("Disconnect", systemImage: "eject")
+                    }
+                    .help("Disconnect active session")
+                }
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    appState.uploadLocalEntries(appState.selectedLocalEntries)
+                } label: {
+                    Label("Upload", systemImage: "arrow.up.circle")
+                }
+                .disabled(!appState.isConnected || appState.selectedLocalEntries.isEmpty)
+                .help("Upload selected local items to remote (⌘U)")
+
+                Button {
+                    appState.downloadRemoteEntries(appState.selectedRemoteEntries)
+                } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
+                .disabled(!appState.isConnected || appState.selectedRemoteEntries.isEmpty)
+                .help("Download selected remote items to local (⌘D)")
+
+                Divider()
+
+                Button {
+                    appState.showSynchronizeSheet = true
+                } label: {
+                    Label("Synchronize", systemImage: "arrow.left.arrow.right.circle")
+                }
+                .disabled(!appState.isConnected)
+                .help("Synchronize Local & Remote Directories with Preview")
+
+                Button {
+                    appState.toggleKeepRemoteUpToDate()
+                } label: {
+                    Label("Keep Remote Up to Date", systemImage: appState.isSyncWatching ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
+                }
+                .disabled(!appState.isConnected)
+                .help("Auto-upload local folder changes to remote (⌥⌘U)")
+
+                Button {
+                    appState.openSSHTerminal()
+                } label: {
+                    Label("Terminal", systemImage: "apple.terminal")
+                }
+                .disabled(!appState.canOpenSSHTerminal)
+                .help("Open SSH Terminal in current remote directory")
+
+                Button {
+                    appState.pendingNewFolderPane = appState.activePane
+                } label: {
+                    Label("New Folder", systemImage: "folder.badge.plus")
+                }
+                .disabled(appState.activePane == .remote && !appState.isConnected)
+                .help("New Folder in active pane (⇧⌘N)")
+
+                Toggle(isOn: $appState.showHiddenFiles) {
+                    Label("Hidden Files", systemImage: "eye")
+                }
+                .help("Toggle hidden files (⇧⌘.)")
+                .onChange(of: appState.showHiddenFiles) { _, _ in
+                    appState.refreshLocal()
+                    Task { await appState.refreshRemote() }
+                }
+
+                if case .updateAvailable(let ver) = appState.updater.state {
+                    Button {
+                        appState.showUpdateSheet = true
+                    } label: {
+                        Label("v\(ver)", systemImage: "arrow.down.app.fill")
+                    }
+                    .help("New NiscalaSCP update available!")
+                }
+
+                Menu {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        Button {
+                            appState.appearanceMode = mode
+                        } label: {
+                            HStack {
+                                Label(mode.displayName, systemImage: mode.iconName)
+                                if appState.appearanceMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label(appState.appearanceMode.displayName, systemImage: appState.appearanceMode.iconName)
+                }
+                .help("Theme: Auto / Light / Dark")
+            }
+        }
+        .sheet(isPresented: $appState.showConnectionSheet) {
+            ConnectionSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showSynchronizeSheet) {
+            SynchronizeSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showUpdateSheet) {
+            UpdateSheet(appState: appState)
+        }
+        .sheet(item: $appState.pendingHostKeyPrompt) { prompt in
+            HostKeyVerificationSheet(
+                prompt: prompt,
+                onTrust: {
+                    Task { await appState.trustHostKeyAndConnect(prompt) }
+                },
+                onCancel: {
+                    appState.pendingHostKeyPrompt = nil
+                }
+            )
+        }
+        .sheet(item: $appState.pendingConflictPrompt) { prompt in
+            ConflictSheet(prompt: prompt)
+        }
+        .sheet(isPresented: Binding(
+            get: { appState.pendingNewFolderPane != nil },
+            set: { if !$0 { appState.pendingNewFolderPane = nil } }
+        )) {
+            if let pane = appState.pendingNewFolderPane {
+                InputNameSheet(
+                    title: pane == .local ? "New Local Folder" : "New Remote Folder",
+                    label: "Folder Name",
+                    confirmLabel: "Create",
+                    value: ""
+                ) { name in
+                    Task { await appState.createFolder(name: name, in: pane) }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { appState.pendingRenameItem != nil },
+            set: { if !$0 { appState.pendingRenameItem = nil } }
+        )) {
+            if let item = appState.pendingRenameItem {
+                InputNameSheet(
+                    title: "Rename",
+                    label: "New Name",
+                    confirmLabel: "Rename",
+                    value: item.entry.name
+                ) { newName in
+                    Task { await appState.rename(entry: item.entry, newName: newName, in: item.pane) }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { appState.pendingChmodItem != nil },
+            set: { if !$0 { appState.pendingChmodItem = nil } }
+        )) {
+            if let item = appState.pendingChmodItem {
+                ChmodSheet(entry: item.entry) { mode in
+                    Task { await appState.changePermissions(entry: item.entry, mode: mode, in: item.pane) }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { appState.pendingChownItem != nil },
+            set: { if !$0 { appState.pendingChownItem = nil } }
+        )) {
+            if let item = appState.pendingChownItem {
+                ChownSheet(entry: item.entry) { owner, group in
+                    Task { await appState.changeOwnership(entry: item.entry, owner: owner, group: group, in: item.pane) }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Delete Selected Items?",
+            isPresented: Binding(
+                get: { appState.pendingDelete != nil },
+                set: { if !$0 { appState.pendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = appState.pendingDelete {
+                Button("Delete \(pending.entries.count) item(s)", role: .destructive) {
+                    Task { await appState.delete(entries: pending.entries, in: pending.pane) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        } message: {
+            if let pending = appState.pendingDelete {
+                Text("This will permanently delete \(pending.entries.map(\.name).joined(separator: ", ")).")
+            }
+        }
+        .alert("Error", isPresented: Binding(
+            get: { appState.errorMessage != nil },
+            set: { if !$0 { appState.errorMessage = nil } }
+        )) {
+            Button("OK") { appState.errorMessage = nil }
+        } message: {
+            Text(appState.errorMessage ?? "")
+        }
+        .preferredColorScheme(appState.appearanceMode.colorScheme)
+        .frame(minWidth: 1020, minHeight: 640)
+        .onAppear {
+            if !appState.terminal.isRunning {
+                appState.terminal.startLocalShell(directory: appState.localPath)
+            }
+            Task {
+                await appState.updater.checkForUpdates(silent: true)
+            }
+        }
+    }
+
+    private func paneFilterBar(text: Binding<String>, onClose: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("Filter files…", text: text)
+                .textFieldStyle(.plain)
+                .font(.callout)
+            Button(action: onClose) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Close Filter")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(MaterialTheme.surfaceContainerHigh)
+    }
+
+    private var remoteConnectedPane: some View {
+        FilePaneView(
+            pane: .remote,
+            currentPath: appState.remotePath,
+            entries: appState.filteredRemoteEntries,
+            selection: $appState.remoteSelection,
+            isLoading: appState.remoteLoading,
+            isActive: appState.activePane == .remote,
+            supportsChmod: appState.remoteCapabilities.contains(.chmod),
+            supportsChown: appState.remoteCapabilities.contains(.chown),
+            onActivate: { appState.activePane = .remote },
+            onOpenDirectory: { entry in
+                Task { await appState.navigateRemote(to: entry.path) }
+            },
+            onTransferSelected: { appState.downloadRemoteEntries($0) },
+            onEditRemote: { appState.editRemoteFile($0) },
+            onNewFolder: { appState.pendingNewFolderPane = .remote },
+            onRename: { appState.pendingRenameItem = (.remote, $0) },
+            onChmod: { appState.pendingChmodItem = (.remote, $0) },
+            onChown: { appState.pendingChownItem = (.remote, $0) },
+            onDelete: { appState.pendingDelete = (.remote, $0) },
+            onDropItems: { lines in
+                handleDropOnRemote(lines)
+            },
+            onDropFinderURLs: { urls in
+                appState.uploadLocalURLs(urls)
+                return true
+            }
+        )
+    }
+
+    private var remoteDisconnectedPlaceholder: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(MaterialTheme.primaryContainer)
+                    .frame(width: 68, height: 68)
+                Image(systemName: "externaldrive.connected.to.line.below")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(MaterialTheme.onPrimaryContainer)
+            }
+            Text("Not Connected")
+                .font(.title3.weight(.semibold))
+            Text("Connect via SFTP, SCP, FTP/FTPS, WebDAV, or Amazon S3.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Button {
+                appState.showConnectionSheet = true
+            } label: {
+                Label("New Connection", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .clipShape(Capsule())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func handleDropOnRemote(_ lines: [String]) -> Bool {
+        guard let first = lines.first, first.hasPrefix("LOCAL:") else { return false }
+        var paths = lines
+        paths[0] = String(first.dropFirst("LOCAL:".count))
+        let urls = paths.map { URL(fileURLWithPath: $0) }
+        appState.uploadLocalURLs(urls)
+        return true
+    }
+
+    private func handleDropOnLocal(_ lines: [String]) -> Bool {
+        guard let first = lines.first, first.hasPrefix("REMOTE:") else { return false }
+        var paths = lines
+        paths[0] = String(first.dropFirst("REMOTE:".count))
+        let entries = appState.remoteEntries.filter { paths.contains($0.path) }
+        guard !entries.isEmpty else { return false }
+        appState.downloadRemoteEntries(entries)
+        return true
+    }
+}

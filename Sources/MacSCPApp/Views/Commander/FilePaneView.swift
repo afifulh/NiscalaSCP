@@ -1,0 +1,267 @@
+import MacSCPCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+public enum FileSortField: String, CaseIterable, Identifiable {
+    case name = "Name"
+    case size = "Size"
+    case modified = "Modified"
+    case created = "Created"
+    public var id: String { rawValue }
+}
+
+struct FilePaneView: View {
+    let pane: ActivePane
+    let currentPath: String
+    let entries: [FileEntry]
+    @Binding var selection: Set<String>
+    let isLoading: Bool
+    let isActive: Bool
+    let supportsChmod: Bool
+    let supportsChown: Bool
+    let onActivate: () -> Void
+    let onOpenDirectory: (FileEntry) -> Void
+    let onTransferSelected: ([FileEntry]) -> Void
+    let onEditRemote: ((FileEntry) -> Void)?
+    let onNewFolder: () -> Void
+    let onRename: (FileEntry) -> Void
+    let onChmod: (FileEntry) -> Void
+    let onChown: (FileEntry) -> Void
+    let onDelete: ([FileEntry]) -> Void
+    let onDropItems: ([String]) -> Bool
+    let onDropFinderURLs: ([URL]) -> Bool
+
+    @State private var sortOrder: [KeyPathComparator<FileEntry>] = [
+        KeyPathComparator(\FileEntry.name, order: .forward)
+    ]
+    @State private var isDropTargeted = false
+
+    private var sortedEntries: [FileEntry] {
+        entries.sorted { lhs, rhs in
+            // Keep directories grouped before files like WinSCP / Finder
+            if lhs.isDirectory != rhs.isDirectory {
+                return lhs.isDirectory
+            }
+            for comparator in sortOrder {
+                let res = comparator.compare(lhs, rhs)
+                if res != .orderedSame {
+                    return res == .orderedAscending
+                }
+            }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Table(sortedEntries, selection: $selection, sortOrder: $sortOrder) {
+                TableColumn("Name", value: \.name) { entry in
+                    HStack(spacing: 6) {
+                        Image(systemName: iconName(for: entry))
+                            .foregroundStyle(entry.isDirectory ? Color.accentColor : Color.secondary)
+                            .frame(width: 16)
+                        Text(entry.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onDrag {
+                        let payload = dragPayload(for: entry)
+                        return NSItemProvider(object: payload as NSString)
+                    }
+                }
+                .width(min: 170, ideal: 240)
+
+                TableColumn("Size", value: \.size) { entry in
+                    Text(entry.formattedSize)
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .width(min: 65, ideal: 80, max: 105)
+
+                TableColumn("Modified", value: \.sortModifiedTimestamp) { entry in
+                    Text(formatDate(entry.modifiedDate))
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .width(min: 115, ideal: 135, max: 165)
+
+                TableColumn("Created", value: \.sortCreatedTimestamp) { entry in
+                    Text(formatDate(entry.createdDate))
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .width(min: 115, ideal: 135, max: 165)
+
+                TableColumn("Owner", value: \.formattedOwnerGroup) { entry in
+                    Text(entry.formattedOwnerGroup)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .width(min: 85, ideal: 105, max: 145)
+
+                TableColumn("Permissions") { entry in
+                    Text(entry.formattedPermissions)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .width(min: 78, ideal: 88, max: 105)
+            }
+            .contextMenu(forSelectionType: String.self) { selectedIDs in
+                let targets = entries.filter { selectedIDs.contains($0.id) }
+                if !targets.isEmpty {
+                    Button(pane == .local ? "Upload to Remote" : "Download to Local") {
+                        onTransferSelected(targets)
+                    }
+                    if pane == .remote, targets.count == 1, let first = targets.first, !first.isDirectory, let onEditRemote {
+                        Button("Edit in Default Editor (Auto-Upload)") {
+                            onEditRemote(first)
+                        }
+                    }
+                    Divider()
+                    if targets.count == 1, let first = targets.first {
+                        Button("Rename…") { onRename(first) }
+                        if supportsChmod {
+                            Button("Permissions (chmod)…") { onChmod(first) }
+                        }
+                        if supportsChown {
+                            Button("Change Owner (chown)…") { onChown(first) }
+                        }
+                    }
+                    Button("Delete…", role: .destructive) {
+                        onDelete(targets)
+                    }
+                    Divider()
+                }
+                Menu("Sort By") {
+                    Button("Name (A → Z)") { sortOrder = [KeyPathComparator(\FileEntry.name, order: .forward)] }
+                    Button("Name (Z → A)") { sortOrder = [KeyPathComparator(\FileEntry.name, order: .reverse)] }
+                    Divider()
+                    Button("Size (Largest First)") { sortOrder = [KeyPathComparator(\FileEntry.size, order: .reverse)] }
+                    Button("Size (Smallest First)") { sortOrder = [KeyPathComparator(\FileEntry.size, order: .forward)] }
+                    Divider()
+                    Button("Modified (Newest First)") { sortOrder = [KeyPathComparator(\FileEntry.sortModifiedTimestamp, order: .reverse)] }
+                    Button("Modified (Oldest First)") { sortOrder = [KeyPathComparator(\FileEntry.sortModifiedTimestamp, order: .forward)] }
+                    Divider()
+                    Button("Created (Newest First)") { sortOrder = [KeyPathComparator(\FileEntry.sortCreatedTimestamp, order: .reverse)] }
+                    Button("Created (Oldest First)") { sortOrder = [KeyPathComparator(\FileEntry.sortCreatedTimestamp, order: .forward)] }
+                }
+                Divider()
+                Button("New Folder…") { onNewFolder() }
+            } primaryAction: { selectedIDs in
+                if let firstID = selectedIDs.first,
+                   let entry = entries.first(where: { $0.id == firstID }) {
+                    if entry.isDirectory {
+                        onOpenDirectory(entry)
+                    } else {
+                        onTransferSelected([entry])
+                    }
+                }
+            }
+            .onTapGesture {
+                onActivate()
+            }
+            .onDrop(of: [.fileURL, .plainText], isTargeted: $isDropTargeted) { providers in
+                handleDrop(providers)
+            }
+
+            if isDropTargeted {
+                VStack(spacing: 6) {
+                    Image(systemName: pane == .remote ? "arrow.up.doc.fill" : "arrow.down.doc.fill")
+                        .font(.title2)
+                        .foregroundStyle(Color.accentColor)
+                    Text(pane == .remote ? "Drop to Upload to \(currentPath)" : "Drop to Download to \(currentPath)")
+                        .font(.headline)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.accentColor, lineWidth: 2)
+                )
+                .allowsHitTesting(false)
+            }
+
+            if isLoading {
+                ProgressView()
+                    .controlSize(.regular)
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 2)
+                .stroke(
+                    isDropTargeted ? Color.accentColor : (isActive ? Color.accentColor.opacity(0.4) : Color.clear),
+                    lineWidth: isDropTargeted ? 2.5 : 1.5
+                )
+                .allowsHitTesting(false)
+        )
+    }
+
+    private func iconName(for entry: FileEntry) -> String {
+        if entry.isSymlink { return "link" }
+        if entry.isDirectory { return "folder.fill" }
+        return "doc.text"
+    }
+
+    private func formatDate(_ date: Date?) -> String {
+        guard let date else { return "—" }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func dragPayload(for entry: FileEntry) -> String {
+        let prefix = pane == .local ? "LOCAL:" : "REMOTE:"
+        if selection.contains(entry.id) {
+            let paths = entries.filter { selection.contains($0.id) }.map(\.path)
+            return prefix + paths.joined(separator: "\n")
+        }
+        return prefix + entry.path
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                        Task { @MainActor in
+                            _ = onDropFinderURLs([url])
+                        }
+                    } else if let url = item as? URL {
+                        Task { @MainActor in
+                            _ = onDropFinderURLs([url])
+                        }
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
+                    let text: String?
+                    if let str = item as? String {
+                        text = str
+                    } else if let data = item as? Data {
+                        text = String(data: data, encoding: .utf8)
+                    } else {
+                        text = nil
+                    }
+                    guard let text else { return }
+                    Task { @MainActor in
+                        let lines = text.split(separator: "\n").map(String.init)
+                        _ = onDropItems(lines)
+                    }
+                }
+            }
+        }
+        return handled
+    }
+}

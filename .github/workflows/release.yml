@@ -1,0 +1,43 @@
+name: Release NiscalaSCP
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (libssh2, curl)
+        run: brew install libssh2 curl
+
+      - name: Extract release version from tag
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VER" Resources/Info.plist
+
+      - name: Run automated tests
+        run: swift run --build-system native NiscalaSCPTestRunner
+
+      - name: Build .app, .dmg, .zip, and SHA256SUMS.txt
+        run: ./scripts/package_dmg.sh "${{ steps.version.outputs.version }}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "NiscalaSCP ${{ github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS.txt

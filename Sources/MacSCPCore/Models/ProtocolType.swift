@@ -1,0 +1,44 @@
+import Foundation
+
+public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable {
+    case sftp
+    case scp
+    case ftp
+    case ftps
+    case webdav
+    case s3
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .sftp: return "SFTP"
+        case .scp: return "SCP"
+        case .ftp: return "FTP"
+        case .ftps: return "FTPS"
+        case .webdav: return "WebDAV"
+        case .s3: return "Amazon S3"
+        }
+    }
+
+    public var defaultPort: Int {
+        switch self {
+        case .sftp, .scp: return 22
+        case .ftp: return 21
+        case .ftps: return 990
+        case .webdav: return 443
+        case .s3: return 443
+        }
+    }
+
+    public var badgeColorName: String {
+        switch self {
+        case .sftp: return "green"
+        case .scp: return "teal"
+        case .ftp: return "orange"
+        case .ftps: return "blue"
+        case .webdav: return "purple"
+        case .s3: return "yellow"
+        }
+    }
+}

@@ -1,0 +1,362 @@
+import Foundation
+import MacSCPCore
+
+struct TestFailure: Error {
+    let message: String
+}
+
+func assertEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ label: String = "", line: Int = #line) throws {
+    if lhs != rhs {
+        throw TestFailure(message: "Line \(line) \(label): expected \(rhs), got \(lhs)")
+    }
+}
+
+func assertTrue(_ cond: Bool, _ label: String = "", line: Int = #line) throws {
+    if !cond {
+        throw TestFailure(message: "Line \(line) \(label): expected true")
+    }
+}
+
+func runTest(_ name: String, _ body: () throws -> Void) -> Bool {
+    do {
+        try body()
+        print("  [PASS] \(name)")
+        return true
+    } catch let err as TestFailure {
+        print("  [FAIL] \(name): \(err.message)")
+        return false
+    } catch {
+        print("  [FAIL] \(name): \(error)")
+        return false
+    }
+}
+
+print("Running MacSCPCore Automated Test Suite...")
+var passed = 0
+var failed = 0
+
+@MainActor
+func record(_ ok: Bool) {
+    if ok { passed += 1 } else { failed += 1 }
+}
+
+record(runTest("PathUtilities normalize/join/parent/shellQuote") {
+    try assertEqual(PathUtilities.normalizeRemotePath(""), "/")
+    try assertEqual(PathUtilities.normalizeRemotePath("///var/www/../log/./nginx/"), "/var/log/nginx")
+    try assertEqual(PathUtilities.joinRemotePath("/", "file.txt"), "/file.txt")
+    try assertEqual(PathUtilities.joinRemotePath("/var/www", "index.html"), "/var/www/index.html")
+    try assertEqual(PathUtilities.parentRemotePath("/var/www/index.html"), "/var/www")
+    try assertEqual(PathUtilities.parentRemotePath("/"), "/")
+    try assertEqual(
+        PathUtilities.posixShellQuote("/tmp/my 'quoted' file; rm -rf /"),
+        "'/tmp/my '\\''quoted'\\'' file; rm -rf /'"
+    )
+})
+
+record(runTest("FTPListParser MLSD") {
+    let sample = """
+    type=cdir;modify=20260101120000; .
+    type=pdir;modify=20260101120000; ..
+    type=dir;modify=20260310153045;unix.mode=0755; backups
+    type=file;size=2048;modify=20260311091500;unix.mode=0644;unix.owner=deploy; report final.pdf
+    """
+    let entries = FTPListParser.parseMLSD(output: sample, basePath: "/srv")
+    try assertEqual(entries.count, 2)
+    try assertEqual(entries[0].name, "backups")
+    try assertTrue(entries[0].isDirectory)
+    try assertEqual(entries[0].permissions, 0o755)
+    try assertEqual(entries[1].name, "report final.pdf")
+    try assertEqual(entries[1].size, 2048)
+    try assertEqual(entries[1].owner, "deploy")
+})
+
+record(runTest("SCPListingParser UNIX ls -la") {
+    let sample = """
+    total 24
+    drwxr-xr-x 2 root root 4096 Jan 15 10:20 .
+    drwxr-xr-x 5 root root 4096 Jan 15 10:20 ..
+    drwxr-x--- 3 app  www  4096 Feb 20 08:15 uploads
+    -rw-r--r-- 1 app  www  12345 Mar 01 2025 my config.yaml
+    lrwxrwxrwx 1 app  www    14 Mar 02 12:00 current -> /var/www/v2
+    """
+    let entries = SCPListingParser.parse(output: sample, basePath: "/var/www")
+    try assertEqual(entries.count, 3)
+    try assertEqual(entries[0].name, "uploads")
+    try assertTrue(entries[0].isDirectory)
+    try assertEqual(entries[0].permissions, 0o750)
+    try assertEqual(entries[1].name, "my config.yaml")
+    try assertEqual(entries[1].size, 12345)
+    try assertEqual(entries[2].name, "current")
+    try assertTrue(entries[2].isSymlink)
+})
+
+record(runTest("WebDAVXMLParser PROPFIND multistatus") {
+    let xml = """
+    <?xml version="1.0" encoding="utf-8"?>
+    <D:multistatus xmlns:D="DAV:">
+      <D:response>
+        <D:href>/dav/docs/</D:href>
+        <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+      </D:response>
+      <D:response>
+        <D:href>/dav/docs/notes.md</D:href>
+        <D:propstat>
+          <D:prop>
+            <D:displayname>notes.md</D:displayname>
+            <D:getcontentlength>512</D:getcontentlength>
+            <D:getlastmodified>Mon, 12 Jan 2026 10:00:00 GMT</D:getlastmodified>
+            <D:resourcetype/>
+          </D:prop>
+        </D:propstat>
+      </D:response>
+      <D:response>
+        <D:href>/dav/docs/archive/</D:href>
+        <D:propstat>
+          <D:prop>
+            <D:displayname>archive</D:displayname>
+            <D:resourcetype><D:collection/></D:resourcetype>
+          </D:prop>
+        </D:propstat>
+      </D:response>
+    </D:multistatus>
+    """
+    let entries = WebDAVXMLParser.parse(data: Data(xml.utf8), requestedPath: "/docs", basePathPrefix: "/dav")
+    try assertEqual(entries.count, 2)
+    try assertEqual(entries[0].name, "notes.md")
+    try assertEqual(entries[0].path, "/docs/notes.md")
+    try assertEqual(entries[0].size, 512)
+    try assertEqual(entries[1].name, "archive")
+    try assertTrue(entries[1].isDirectory)
+})
+
+record(runTest("S3XMLParser ListObjectsV2") {
+    let xml = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+      <Name>my-bucket</Name>
+      <Prefix>assets/</Prefix>
+      <Contents><Key>assets/</Key><Size>0</Size></Contents>
+      <Contents>
+        <Key>assets/logo.png</Key>
+        <LastModified>2026-04-01T12:34:56.000Z</LastModified>
+        <Size>4096</Size>
+      </Contents>
+      <CommonPrefixes><Prefix>assets/images/</Prefix></CommonPrefixes>
+    </ListBucketResult>
+    """
+    let entries = S3XMLParser.parseListObjectsV2(data: Data(xml.utf8), currentPrefix: "assets/")
+    try assertEqual(entries.count, 2)
+    try assertEqual(entries[0].name, "logo.png")
+    try assertEqual(entries[0].size, 4096)
+    try assertEqual(entries[1].name, "images")
+    try assertTrue(entries[1].isDirectory)
+})
+
+record(runTest("AWSSigV4Signer headers & Authorization") {
+    let signer = AWSSigV4Signer(
+        accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+        secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        region: "us-east-1",
+        service: "s3"
+    )
+    var req = URLRequest(url: URL(string: "https://examplebucket.s3.amazonaws.com/test.txt")!)
+    req.httpMethod = "GET"
+    let fixedDate = ISO8601DateFormatter().date(from: "2013-05-24T00:00:00Z")!
+    let signed = signer.sign(request: req, date: fixedDate)
+
+    try assertEqual(signed.value(forHTTPHeaderField: "x-amz-date"), "20130524T000000Z")
+    try assertEqual(
+        signed.value(forHTTPHeaderField: "x-amz-content-sha256"),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    )
+    let auth = signed.value(forHTTPHeaderField: "Authorization") ?? ""
+    try assertTrue(auth.hasPrefix("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request"))
+    try assertTrue(auth.contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date"))
+})
+
+record(runTest("ProfileStore CRUD persistence") {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("MacSCPTests-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let store = ProfileStore(fileURL: tempDir.appendingPathComponent("profiles.json"))
+    try assertTrue(try store.loadProfiles().isEmpty)
+
+    let p1 = ConnectionProfile(
+        name: "Prod SFTP",
+        protocolType: .sftp,
+        host: "10.0.0.10",
+        port: 22,
+        username: "deploy",
+        authMethod: .privateKey(path: "~/.ssh/id_ed25519")
+    )
+    let afterAdd = try store.upsert(p1)
+    try assertEqual(afterAdd.count, 1)
+
+    var updated = p1
+    updated.port = 2222
+    let afterUpdate = try store.upsert(updated)
+    try assertEqual(afterUpdate[0].port, 2222)
+
+    let afterDelete = try store.delete(id: p1.id)
+    try assertTrue(afterDelete.isEmpty)
+})
+
+record(runTest("ClientFactory instantiates all 6 protocol types") {
+    for proto in ProtocolType.allCases {
+        let profile = ConnectionProfile(protocolType: proto, host: "example.com")
+        let client = ClientFactory.makeClient(profile: profile, credentials: ConnectionCredentials())
+        if proto == .sftp || proto == .scp || proto == .ftp || proto == .ftps {
+            try assertTrue(client.capabilities.contains(.chmod), "Expected chmod for \(proto)")
+        } else {
+            try assertTrue(!client.capabilities.contains(.chmod), "Expected no chmod for \(proto)")
+        }
+    }
+})
+
+record(runTest("SSHConfigImporter parses hosts and skips wildcards") {
+    let config = """
+    # Global defaults
+    Host *
+        ServerAliveInterval 60
+
+    Host prod-web
+        HostName 203.0.113.10
+        User deploy
+        Port 2222
+        IdentityFile ~/.ssh/id_prod
+
+    Host staging
+        HostName staging.example.com
+        User ubuntu
+    """
+    let parsed = SSHConfigImporter.parse(contents: config)
+    try assertEqual(parsed.count, 2)
+    try assertEqual(parsed[0].name, "prod-web")
+    try assertEqual(parsed[0].host, "203.0.113.10")
+    try assertEqual(parsed[0].port, 2222)
+    try assertEqual(parsed[0].username, "deploy")
+    try assertEqual(parsed[0].authMethod, .privateKey(path: "~/.ssh/id_prod"))
+
+    try assertEqual(parsed[1].name, "staging")
+    try assertEqual(parsed[1].host, "staging.example.com")
+    try assertEqual(parsed[1].port, 22)
+    try assertEqual(parsed[1].authMethod, .sshAgent)
+})
+
+record(runTest("FileEntry sorting by name, size, modified, and created") {
+    let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+    let t2 = Date(timeIntervalSince1970: 1_750_000_000)
+    let a = FileEntry(name: "alpha.txt", path: "/alpha.txt", isDirectory: false, size: 500, modifiedDate: t2, createdDate: t1)
+    let b = FileEntry(name: "beta.txt", path: "/beta.txt", isDirectory: false, size: 100, modifiedDate: t1, createdDate: t2)
+
+    let bySize = [a, b].sorted(using: KeyPathComparator(\FileEntry.size, order: .forward))
+    try assertEqual(bySize.map(\.name), ["beta.txt", "alpha.txt"])
+
+    let byModified = [a, b].sorted(using: KeyPathComparator(\FileEntry.sortModifiedTimestamp, order: .reverse))
+    try assertEqual(byModified.map(\.name), ["alpha.txt", "beta.txt"])
+
+    let byCreated = [a, b].sorted(using: KeyPathComparator(\FileEntry.sortCreatedTimestamp, order: .reverse))
+    try assertEqual(byCreated.map(\.name), ["beta.txt", "alpha.txt"])
+})
+
+record(runTest("ConnectionProfile host group & backward-compatible JSON decode") {
+    let legacyJSON = """
+    {"id":"11111111-1111-1111-1111-111111111111","name":"Old Server","protocolType":"sftp","host":"10.0.0.1","port":22,"username":"root","authMethod":{"password":{}},"initialRemotePath":"/","initialLocalPath":"/tmp","ftpTLSMode":"explicit","useHTTPS":true,"allowInsecureCerts":false}
+    """
+    let decoded = try JSONDecoder().decode(ConnectionProfile.self, from: Data(legacyJSON.utf8))
+    try assertEqual(decoded.name, "Old Server")
+    try assertEqual(decoded.group, "")
+    try assertEqual(decoded.normalizedGroup, "Ungrouped")
+
+    let grouped = ConnectionProfile(name: "API", group: "Production", protocolType: .sftp, host: "api.example.com")
+    try assertEqual(grouped.normalizedGroup, "Production")
+})
+
+record(runTest("EncryptedVaultStore AES-256-GCM CRUD & 0600 permissions") {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("NiscalaVaultTests-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let vault = EncryptedVaultStore(directoryURL: tempDir)
+    let id = UUID()
+    try assertEqual(vault.loadSecret(for: id), nil)
+    try vault.saveSecret("s3cr3t-p@ssw0rd!", for: id)
+    try assertEqual(vault.loadSecret(for: id), "s3cr3t-p@ssw0rd!")
+
+    let attrs = try FileManager.default.attributesOfItem(atPath: tempDir.appendingPathComponent("vault.enc").path)
+    let perms = (attrs[.posixPermissions] as? NSNumber)?.uint16Value
+    try assertEqual(perms, 0o600)
+
+    vault.deleteSecret(for: id)
+    try assertEqual(vault.loadSecret(for: id), nil)
+})
+
+record(runTest("SemVer parsing & version comparison") {
+    let v100 = SemVer(string: "v1.0.0")!
+    let v101 = SemVer(string: "1.0.1")!
+    let v110 = SemVer(string: "v1.1.0-beta.1")!
+    let v200 = SemVer(string: "2.0.0")!
+    try assertTrue(v100 < v101)
+    try assertTrue(v101 < v110)
+    try assertTrue(v110 < v200)
+    try assertEqual(v110.description, "1.1.0")
+})
+
+record(runTest("SSHKnownHostsManager unknown, matched, and mismatched") {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("NiscalaKnownHosts-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let mgr = SSHKnownHostsManager(fileURL: tempDir.appendingPathComponent("known_hosts.json"))
+    let info1 = SSHHostKeyInfo(host: "10.0.0.5", port: 2222, keyType: "ssh-ed25519", sha256Fingerprint: "SHA256:aaa")
+    let info2 = SSHHostKeyInfo(host: "10.0.0.5", port: 2222, keyType: "ssh-ed25519", sha256Fingerprint: "SHA256:bbb")
+
+    try assertEqual(mgr.verify(info: info1), .unknown(info1))
+    try mgr.trust(info: info1)
+    try assertEqual(mgr.verify(info: info1), .matched)
+    try assertEqual(mgr.verify(info: info2), .mismatched(expected: "SHA256:aaa", actual: info2))
+})
+
+record(runTest("ConflictNaming autoRename") {
+    let existing: Set<String> = ["report.pdf", "report (1).pdf", "notes"]
+    try assertEqual(ConflictNaming.autoRename("report.pdf", existingNames: existing), "report (2).pdf")
+    try assertEqual(ConflictNaming.autoRename("notes", existingNames: existing), "notes (1)")
+    try assertEqual(ConflictNaming.autoRename("fresh.txt", existingNames: existing), "fresh.txt")
+})
+
+record(runTest("DirectorySyncPlanner 1-way & bidirectional diff") {
+    let tOld = Date(timeIntervalSince1970: 1_700_000_000)
+    let tNew = Date(timeIntervalSince1970: 1_700_005_000)
+    let local = [
+        FileEntry(name: "only-local.txt", path: "/l/only-local.txt", isDirectory: false, size: 10, modifiedDate: tNew),
+        FileEntry(name: "shared.txt", path: "/l/shared.txt", isDirectory: false, size: 20, modifiedDate: tNew)
+    ]
+    let remote = [
+        FileEntry(name: "only-remote.txt", path: "/r/only-remote.txt", isDirectory: false, size: 15, modifiedDate: tNew),
+        FileEntry(name: "shared.txt", path: "/r/shared.txt", isDirectory: false, size: 18, modifiedDate: tOld)
+    ]
+
+    let oneWay = DirectorySyncPlanner.plan(
+        localDir: "/l", localEntries: local,
+        remoteDir: "/r", remoteEntries: remote,
+        direction: .localToRemote, deleteExtraneous: true
+    )
+    try assertEqual(oneWay.count, 3)
+    try assertTrue(oneWay.contains { $0.fileName == "only-local.txt" && $0.operation == .upload })
+    try assertTrue(oneWay.contains { $0.fileName == "shared.txt" && $0.operation == .upload })
+    try assertTrue(oneWay.contains { $0.fileName == "only-remote.txt" && $0.operation == .deleteRemote })
+
+    let bi = DirectorySyncPlanner.plan(
+        localDir: "/l", localEntries: local,
+        remoteDir: "/r", remoteEntries: remote,
+        direction: .bidirectional, deleteExtraneous: false
+    )
+    try assertEqual(bi.count, 3)
+    try assertTrue(bi.contains { $0.fileName == "only-remote.txt" && $0.operation == .download })
+})
+
+print("Results: \(passed) passed, \(failed) failed.")
+if failed > 0 {
+    exit(1)
+}

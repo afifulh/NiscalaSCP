@@ -1,0 +1,226 @@
+import AppKit
+import CryptoKit
+import Foundation
+import MacSCPCore
+import Observation
+
+public struct GitHubReleaseInfo: Sendable {
+    public let tagName: String
+    public let version: SemVer
+    public let title: String
+    public let notes: String
+    public let htmlURL: URL
+    public let zipAssetURL: URL?
+    public let zipAssetName: String?
+    public let checksumsURL: URL?
+}
+
+public enum UpdateState: Equatable, Sendable {
+    case idle
+    case checking
+    case upToDate(current: String)
+    case updateAvailable(version: String)
+    case downloading(progress: Double)
+    case verifying
+    case installing
+    case failed(String)
+}
+
+@MainActor
+@Observable
+public final class GitHubUpdater {
+    public static let repoOwner = "afifulh"
+    public static let repoName = "NiscalaSCP"
+
+    public private(set) var state: UpdateState = .idle
+    public private(set) var latestRelease: GitHubReleaseInfo?
+
+    public var currentVersionString: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    }
+
+    public var currentVersion: SemVer {
+        SemVer(string: currentVersionString) ?? SemVer(1, 0, 0)
+    }
+
+    public init() {}
+
+    public func checkForUpdates(silent: Bool = false) async {
+        state = .checking
+        guard let apiURL = URL(string: "https://api.github.com/repos/\(Self.repoOwner)/\(Self.repoName)/releases/latest") else {
+            state = .failed("Invalid GitHub API URL.")
+            return
+        }
+
+        var req = URLRequest(url: apiURL)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("NiscalaSCP/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                state = .failed("Invalid HTTP response.")
+                return
+            }
+            if http.statusCode == 404 {
+                state = .upToDate(current: currentVersionString)
+                return
+            }
+            guard http.statusCode == 200 else {
+                state = .failed("GitHub API returned HTTP \(http.statusCode).")
+                return
+            }
+
+            let decoded = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
+            guard let remoteVer = SemVer(string: decoded.tag_name) else {
+                state = .failed("Unrecognized release tag: \(decoded.tag_name)")
+                return
+            }
+
+            let zipAsset = decoded.assets.first {
+                $0.name.lowercased().hasSuffix(".zip") && $0.name.lowercased().contains("niscalascp")
+            } ?? decoded.assets.first { $0.name.lowercased().hasSuffix(".zip") }
+            let sumAsset = decoded.assets.first { $0.name.uppercased().contains("SHA256") }
+
+            let info = GitHubReleaseInfo(
+                tagName: decoded.tag_name,
+                version: remoteVer,
+                title: decoded.name ?? decoded.tag_name,
+                notes: decoded.body ?? "",
+                htmlURL: URL(string: decoded.html_url) ?? URL(string: "https://github.com/\(Self.repoOwner)/\(Self.repoName)/releases")!,
+                zipAssetURL: zipAsset.flatMap { URL(string: $0.browser_download_url) },
+                zipAssetName: zipAsset?.name,
+                checksumsURL: sumAsset.flatMap { URL(string: $0.browser_download_url) }
+            )
+            self.latestRelease = info
+
+            if remoteVer > currentVersion {
+                state = .updateAvailable(version: remoteVer.description)
+            } else {
+                state = silent ? .idle : .upToDate(current: currentVersionString)
+            }
+        } catch {
+            state = silent ? .idle : .failed(error.localizedDescription)
+        }
+    }
+
+    public func downloadAndInstall(onBeforeQuit: () -> Void) async {
+        guard let release = latestRelease, let zipURL = release.zipAssetURL, let zipName = release.zipAssetName else {
+            state = .failed("No downloadable .zip asset found in this GitHub release.")
+            return
+        }
+
+        let stagingRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NiscalaSCP-Update-\(UUID().uuidString)", isDirectory: true)
+        let localZip = stagingRoot.appendingPathComponent(zipName)
+        let unzipDir = stagingRoot.appendingPathComponent("extracted", isDirectory: true)
+
+        do {
+            try FileManager.default.createDirectory(at: unzipDir, withIntermediateDirectories: true)
+            state = .downloading(progress: 0.05)
+
+            let (downloadedTempURL, response) = try await URLSession.shared.download(from: zipURL)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                state = .failed("Failed to download update archive.")
+                return
+            }
+            try FileManager.default.moveItem(at: downloadedTempURL, to: localZip)
+            state = .downloading(progress: 1.0)
+
+            // Verify SHA-256 against SHA256SUMS.txt if present in release assets
+            state = .verifying
+            if let checksumsURL = release.checksumsURL {
+                let (sumData, _) = try await URLSession.shared.data(from: checksumsURL)
+                if let sumText = String(data: sumData, encoding: .utf8) {
+                    let expectedHash = Self.extractExpectedHash(for: zipName, from: sumText)
+                    if let expectedHash {
+                        let actualData = try Data(contentsOf: localZip)
+                        let digest = SHA256.hash(data: actualData).map { String(format: "%02x", $0) }.joined()
+                        if digest.lowercased() != expectedHash.lowercased() {
+                            state = .failed("SHA-256 integrity check failed! Download aborted.")
+                            try? FileManager.default.removeItem(at: stagingRoot)
+                            return
+                        }
+                    }
+                }
+            }
+
+            state = .installing
+
+            // Extract using macOS ditto (preserves symlinks & resource forks)
+            let ditto = Process()
+            ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            ditto.arguments = ["-x", "-k", localZip.path, unzipDir.path]
+            try ditto.run()
+            ditto.waitUntilExit()
+            guard ditto.terminationStatus == 0 else {
+                state = .failed("Failed to extract update archive.")
+                return
+            }
+
+            let extractedApp = unzipDir.appendingPathComponent("NiscalaSCP.app")
+            guard FileManager.default.fileExists(atPath: extractedApp.path) else {
+                state = .failed("NiscalaSCP.app not found inside update archive.")
+                return
+            }
+
+            // Determine destination .app path (replace running .app bundle if running from .app)
+            let currentBundleURL = Bundle.main.bundleURL
+            let targetAppPath: String
+            if currentBundleURL.pathExtension == "app" {
+                targetAppPath = currentBundleURL.path
+            } else {
+                targetAppPath = "/Applications/NiscalaSCP.app"
+            }
+
+            // Write detached helper script to swap bundle after current PID exits
+            let scriptURL = stagingRoot.appendingPathComponent("apply_update.sh")
+            let pid = ProcessInfo.processInfo.processIdentifier
+            let script = """
+            #!/usr/bin/env bash
+            set -e
+            while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
+            rm -rf "\(targetAppPath)"
+            mv "\(extractedApp.path)" "\(targetAppPath)"
+            rm -rf "\(stagingRoot.path)"
+            open "\(targetAppPath)"
+            """
+            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: scriptURL.path)
+
+            onBeforeQuit()
+
+            let launcher = Process()
+            launcher.executableURL = URL(fileURLWithPath: "/bin/bash")
+            launcher.arguments = [scriptURL.path]
+            try launcher.run()
+
+            NSApplication.shared.terminate(nil)
+        } catch {
+            state = .failed(error.localizedDescription)
+        }
+    }
+
+    private static func extractExpectedHash(for fileName: String, from checksumsText: String) -> String? {
+        for line in checksumsText.split(whereSeparator: \.isNewline) {
+            let parts = line.split(omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+            if parts.count >= 2 && String(parts[1]).hasSuffix(fileName) {
+                return String(parts[0])
+            }
+        }
+        return nil
+    }
+}
+
+private struct GHReleaseDTO: Decodable {
+    struct Asset: Decodable {
+        let name: String
+        let browser_download_url: String
+    }
+    let tag_name: String
+    let name: String?
+    let body: String?
+    let html_url: String
+    let assets: [Asset]
+}

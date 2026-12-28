@@ -1,0 +1,188 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class NiscalaSCPAppDelegate: NSObject, NSApplicationDelegate {
+    weak var appState: AppState?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        appState?.terminateAllSessionsSync()
+    }
+}
+
+@main
+struct NiscalaSCPApplication: App {
+    @NSApplicationDelegateAdaptor(NiscalaSCPAppDelegate.self) private var appDelegate
+    @State private var appState = AppState()
+
+    init() {
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    var body: some Scene {
+        WindowGroup("NiscalaSCP") {
+            MainWindowView(appState: appState)
+                .onAppear {
+                    appDelegate.appState = appState
+                }
+        }
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    appState.showUpdateSheet = true
+                    Task { await appState.updater.checkForUpdates(silent: false) }
+                }
+            }
+
+            CommandGroup(replacing: .newItem) {
+                Button("New Connection…") {
+                    appState.showConnectionSheet = true
+                }
+                .keyboardShortcut("n", modifiers: .command)
+
+                Button("New Session Tab") {
+                    appState.addNewTab(openConnectionSheet: true)
+                }
+                .keyboardShortcut("t", modifiers: .command)
+
+                Button("Close Active Tab") {
+                    let id = appState.activeTabID
+                    Task { await appState.closeTab(id: id) }
+                }
+                .keyboardShortcut("w", modifiers: .command)
+
+                Divider()
+
+                Button("New Folder…") {
+                    appState.pendingNewFolderPane = appState.activePane
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+
+                Button("Filter Active Pane") {
+                    appState.toggleFilterForActivePane()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+            }
+
+            CommandMenu("File Actions") {
+                Button("Rename Selected…") {
+                    if let first = appState.activeSelectedEntries.first {
+                        appState.pendingRenameItem = (appState.activePane, first)
+                    }
+                }
+                .keyboardShortcut(KeyEquivalent("\u{F705}"), modifiers: []) // F2
+                .disabled(appState.activeSelectedEntries.count != 1)
+
+                Button("Permissions (chmod)…") {
+                    if let first = appState.activeSelectedEntries.first {
+                        appState.pendingChmodItem = (appState.activePane, first)
+                    }
+                }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(appState.activeSelectedEntries.count != 1)
+
+                Button("Change Owner (chown)…") {
+                    if let first = appState.activeSelectedEntries.first {
+                        appState.pendingChownItem = (appState.activePane, first)
+                    }
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(appState.activeSelectedEntries.count != 1)
+
+                Button("Quick Look Local File") {
+                    appState.quickLookSelectedLocalFile()
+                }
+                .keyboardShortcut("y", modifiers: .command)
+                .disabled(appState.selectedLocalEntries.isEmpty)
+
+                Divider()
+
+                Button("Delete Selected…") {
+                    let items = appState.activeSelectedEntries
+                    if !items.isEmpty {
+                        appState.pendingDelete = (appState.activePane, items)
+                    }
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(appState.activeSelectedEntries.isEmpty)
+            }
+
+            CommandMenu("Sessions") {
+                ForEach(0..<9, id: \.self) { index in
+                    Button("Switch to Tab \(index + 1)") {
+                        appState.selectTab(at: index)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                    .disabled(index >= appState.tabs.count)
+                }
+            }
+
+            CommandMenu("Transfer") {
+                Button("Upload Selected") {
+                    appState.uploadLocalEntries(appState.selectedLocalEntries)
+                }
+                .keyboardShortcut("u", modifiers: .command)
+                .disabled(!appState.isConnected || appState.selectedLocalEntries.isEmpty)
+
+                Button("Download Selected") {
+                    appState.downloadRemoteEntries(appState.selectedRemoteEntries)
+                }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(!appState.isConnected || appState.selectedRemoteEntries.isEmpty)
+
+                Divider()
+
+                Button("Synchronize Directories…") {
+                    appState.showSynchronizeSheet = true
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!appState.isConnected)
+
+                Button(appState.isSyncWatching ? "Stop Keep Remote Up to Date" : "Keep Remote Directory Up to Date") {
+                    appState.toggleKeepRemoteUpToDate()
+                }
+                .keyboardShortcut("u", modifiers: [.command, .option])
+                .disabled(!appState.isConnected)
+
+                Button("Open SSH Terminal") {
+                    appState.openSSHTerminal()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(!appState.canOpenSSHTerminal)
+
+                Divider()
+
+                Button("Refresh Active Pane") {
+                    if appState.activePane == .local {
+                        appState.refreshLocal()
+                    } else {
+                        Task { await appState.refreshRemote() }
+                    }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+
+                Button("Toggle Hidden Files") {
+                    appState.showHiddenFiles.toggle()
+                    appState.refreshLocal()
+                    Task { await appState.refreshRemote() }
+                }
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+            }
+
+            CommandMenu("Appearance") {
+                ForEach(AppearanceMode.allCases) { mode in
+                    Button {
+                        appState.appearanceMode = mode
+                    } label: {
+                        if appState.appearanceMode == mode {
+                            Label(mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(mode.displayName)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

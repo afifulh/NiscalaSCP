@@ -1,0 +1,1210 @@
+import Foundation
+import MacSCPCore
+import Observation
+import SwiftUI
+
+public enum ActivePane: Sendable {
+    case local
+    case remote
+}
+
+public enum BottomDrawerTab: String, CaseIterable, Identifiable, Sendable {
+    case terminal = "Terminal"
+    case queue = "Transfer Queue"
+    case logs = "Log"
+    public var id: String { rawValue }
+}
+
+public struct LogEntry: Identifiable, Sendable {
+    public let id = UUID()
+    public let timestamp = Date()
+    public let level: String
+    public let message: String
+}
+
+public struct PendingHostKeyPrompt: Identifiable, Sendable {
+    public let id = UUID()
+    public let result: HostKeyVerificationResult
+    public let profile: ConnectionProfile
+    public let secret: String
+    public let inNewTab: Bool?
+}
+
+public struct PendingConflictPrompt: Identifiable {
+    public let id = UUID()
+    public let conflict: TransferConflict
+    let resolve: (ConflictAction, Bool) -> Void
+}
+
+private struct QueuedTransferContext {
+    let tabID: UUID
+    let client: any RemoteFileSystem
+}
+
+@MainActor
+@Observable
+public final class AppState {
+    private static let appearanceKey = "niscalascp.appearanceMode"
+    private static let concurrencyKey = "niscalascp.maxConcurrency"
+    private static let bandwidthKey = "niscalascp.bandwidthLimitKBps"
+
+    // Appearance
+    public var appearanceMode: AppearanceMode {
+        didSet {
+            UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.appearanceKey)
+            appearanceMode.applyToApplication()
+        }
+    }
+
+    // Queue Settings
+    public var maxConcurrentTransfers: Int {
+        didSet {
+            UserDefaults.standard.set(maxConcurrentTransfers, forKey: Self.concurrencyKey)
+            scheduleQueueWorkers()
+        }
+    }
+    public var bandwidthLimitKBps: Int { // 0 = Unlimited
+        didSet {
+            UserDefaults.standard.set(bandwidthLimitKBps, forKey: Self.bandwidthKey)
+        }
+    }
+
+    // Saved Profiles
+    public var profiles: [ConnectionProfile] = []
+
+    // Multi-Tab Remote Sessions
+    public var tabs: [RemoteSessionTab]
+    public var activeTabID: UUID
+
+    // Local Pane (shared across tabs)
+    public var localPath: String = NSHomeDirectory()
+    public var localEntries: [FileEntry] = []
+    public var localSelection: Set<String> = []
+    public var localLoading = false
+
+    // Inline Pane Filters (⌘F)
+    public var showLocalFilter = false
+    public var localFilterText = ""
+    public var showRemoteFilter = false
+    public var remoteFilterText = ""
+
+    // UI State
+    public var activePane: ActivePane = .local
+    public var showHiddenFiles = false
+    public var showConnectionSheet = false
+    public var showSynchronizeSheet = false
+    public var showUpdateSheet = false
+    public var showBottomDrawer = true
+    public var bottomDrawerTab: BottomDrawerTab = .terminal
+    public var errorMessage: String?
+
+    // Dialog State
+    public var pendingNewFolderPane: ActivePane?
+    public var pendingRenameItem: (pane: ActivePane, entry: FileEntry)?
+    public var pendingChmodItem: (pane: ActivePane, entry: FileEntry)?
+    public var pendingChownItem: (pane: ActivePane, entry: FileEntry)?
+    public var pendingDelete: (pane: ActivePane, entries: [FileEntry])?
+    public var pendingHostKeyPrompt: PendingHostKeyPrompt?
+    public var pendingConflictPrompt: PendingConflictPrompt?
+
+    // Transfer Queue, Updater & Logs
+    public var transferQueue: [TransferItem] = []
+    public var logs: [LogEntry] = []
+    public let updater = GitHubUpdater()
+
+    private var transferContexts: [UUID: QueuedTransferContext] = [:]
+    private var runningTasks: [UUID: Task<Void, Never>] = [:]
+    private var applyToAllConflictAction: ConflictAction?
+    private let profileStore = ProfileStore()
+    private let vault = EncryptedVaultStore.shared
+    private let knownHosts = SSHKnownHostsManager.shared
+
+    public init() {
+        let initialTab = RemoteSessionTab()
+        self.tabs = [initialTab]
+        self.activeTabID = initialTab.id
+
+        let savedMode = UserDefaults.standard.string(forKey: Self.appearanceKey) ?? AppearanceMode.auto.rawValue
+        let mode = AppearanceMode(rawValue: savedMode) ?? .auto
+        self.appearanceMode = mode
+        mode.applyToApplication()
+
+        let savedConcurrency = UserDefaults.standard.integer(forKey: Self.concurrencyKey)
+        self.maxConcurrentTransfers = savedConcurrency > 0 ? min(4, savedConcurrency) : 2
+        self.bandwidthLimitKBps = UserDefaults.standard.integer(forKey: Self.bandwidthKey)
+
+        loadSavedProfiles()
+        refreshLocal()
+    }
+
+    // MARK: - Active Tab Facade
+
+    public var activeTab: RemoteSessionTab {
+        tabs.first(where: { $0.id == activeTabID }) ?? tabs[0]
+    }
+
+    public var activeProfile: ConnectionProfile? { activeTab.profile }
+    public var isConnected: Bool { activeTab.isConnected }
+    public var isConnecting: Bool { activeTab.isConnecting }
+    public var remoteCapabilities: ProtocolCapabilities { activeTab.remoteCapabilities }
+    public var remotePath: String {
+        get { activeTab.remotePath }
+        set { activeTab.remotePath = newValue }
+    }
+    public var remoteEntries: [FileEntry] { activeTab.remoteEntries }
+    public var remoteSelection: Set<String> {
+        get { activeTab.remoteSelection }
+        set { activeTab.remoteSelection = newValue }
+    }
+    public var remoteLoading: Bool { activeTab.remoteLoading }
+    public var isSyncWatching: Bool { activeTab.isSyncWatching }
+    public var terminal: EmbeddedTerminalSession { activeTab.terminal }
+    public var canOpenSSHTerminal: Bool { activeTab.canOpenSSHTerminal }
+    public var selectedRemoteEntries: [FileEntry] { activeTab.selectedRemoteEntries }
+
+    public var filteredLocalEntries: [FileEntry] {
+        let q = localFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return localEntries }
+        return localEntries.filter { $0.name.lowercased().contains(q) }
+    }
+
+    public var filteredRemoteEntries: [FileEntry] {
+        let q = remoteFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return remoteEntries }
+        return remoteEntries.filter { $0.name.lowercased().contains(q) }
+    }
+
+    public func toggleFilterForActivePane() {
+        if activePane == .local {
+            showLocalFilter.toggle()
+            if !showLocalFilter { localFilterText = "" }
+        } else {
+            showRemoteFilter.toggle()
+            if !showRemoteFilter { remoteFilterText = "" }
+        }
+    }
+
+    // MARK: - Multi-Tab Management
+
+    @discardableResult
+    public func addNewTab(openConnectionSheet: Bool = true) -> RemoteSessionTab {
+        let newTab = RemoteSessionTab()
+        tabs.append(newTab)
+        activeTabID = newTab.id
+        newTab.terminal.startLocalShell(directory: localPath)
+        if openConnectionSheet {
+            showConnectionSheet = true
+        }
+        return newTab
+    }
+
+    public func selectTab(id: UUID) {
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        activeTabID = id
+        let tab = activeTab
+        if !tab.terminal.isRunning {
+            tab.terminal.startLocalShell(directory: localPath)
+        }
+    }
+
+    public func selectTab(at index: Int) {
+        guard index >= 0 && index < tabs.count else { return }
+        selectTab(id: tabs[index].id)
+    }
+
+    public func closeTab(id: UUID) async {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let closing = tabs[idx]
+
+        if tabs.count == 1 {
+            await closing.disconnect(restartLocalTerminalAt: localPath)
+            log("Reset tab.")
+            return
+        }
+
+        await closing.disconnect(restartLocalTerminalAt: nil)
+        tabs.remove(at: idx)
+
+        if activeTabID == id {
+            let nextIdx = min(idx, tabs.count - 1)
+            activeTabID = tabs[nextIdx].id
+        }
+        log("Closed tab '\(closing.title)'.")
+    }
+
+    // MARK: - Computed Status
+
+    public var runningTransfer: TransferItem? {
+        transferQueue.first { $0.status == .running }
+    }
+
+    public var existingGroups: [String] {
+        let unique = Set(profiles.map { $0.group.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        return unique.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    // MARK: - Logging
+
+    public func log(_ message: String, level: String = "INFO") {
+        logs.append(LogEntry(level: level, message: message))
+        if logs.count > 500 {
+            logs.removeFirst(logs.count - 500)
+        }
+    }
+
+    // MARK: - Profiles & Encrypted Local Vault
+
+    public func loadSavedProfiles() {
+        do {
+            profiles = try profileStore.loadProfiles()
+        } catch {
+            log("Failed to load profiles: \(error.localizedDescription)", level: "WARN")
+        }
+    }
+
+    public func saveProfile(_ profile: ConnectionProfile, secret: String?) {
+        do {
+            profiles = try profileStore.upsert(profile)
+            if let secret, !secret.isEmpty {
+                try vault.saveSecret(secret, for: profile.id)
+            }
+            log("Saved profile '\(profile.displayTitle)'")
+        } catch {
+            errorMessage = error.localizedDescription
+            log("Failed to save profile: \(error.localizedDescription)", level: "ERROR")
+        }
+    }
+
+    public func deleteProfile(_ profile: ConnectionProfile) {
+        do {
+            profiles = try profileStore.delete(id: profile.id)
+            vault.deleteSecret(for: profile.id)
+            log("Deleted profile '\(profile.displayTitle)'")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func loadSecret(for profileID: UUID) -> String {
+        vault.loadSecret(for: profileID) ?? ""
+    }
+
+    @discardableResult
+    public func importSSHConfig() -> Int {
+        let imported = SSHConfigImporter.loadDefaultSSHConfig()
+        guard !imported.isEmpty else {
+            log("No hosts found in ~/.ssh/config", level: "WARN")
+            return 0
+        }
+        var addedCount = 0
+        for candidate in imported {
+            let exists = profiles.contains {
+                $0.protocolType == .sftp && $0.name == candidate.name && $0.host == candidate.host
+            }
+            if !exists {
+                do {
+                    profiles = try profileStore.upsert(candidate)
+                    addedCount += 1
+                } catch {
+                    log("Failed to import \(candidate.name): \(error.localizedDescription)", level: "ERROR")
+                }
+            }
+        }
+        log("Imported \(addedCount) SSH host(s) from ~/.ssh/config")
+        return addedCount
+    }
+
+    // MARK: - Connection Lifecycle (with SSH Host Key Verification)
+
+    public func connect(profile: ConnectionProfile, secret: String, inNewTab: Bool? = nil, skipHostKeyCheck: Bool = false) async {
+        // Verify SSH host key fingerprint before authenticating
+        if !skipHostKeyCheck && (profile.protocolType == .sftp || profile.protocolType == .scp) {
+            let host = profile.host
+            let port = profile.port
+            do {
+                let probed = try await Task.detached(priority: .userInitiated) {
+                    try SSHKnownHostsManager.probeHostKey(host: host, port: port)
+                }.value
+                let verification = knownHosts.verify(info: probed)
+                switch verification {
+                case .matched:
+                    break
+                case .unknown, .mismatched:
+                    pendingHostKeyPrompt = PendingHostKeyPrompt(
+                        result: verification,
+                        profile: profile,
+                        secret: secret,
+                        inNewTab: inNewTab
+                    )
+                    return
+                }
+            } catch {
+                // Let normal connection report the detailed error if probe fails
+                log("Host key probe note: \(error.localizedDescription)", level: "WARN")
+            }
+        }
+
+        let shouldOpenNewTab = inNewTab ?? activeTab.isConnected
+        let targetTab: RemoteSessionTab
+        if shouldOpenNewTab {
+            targetTab = addNewTab(openConnectionSheet: false)
+        } else {
+            targetTab = activeTab
+            await targetTab.disconnect(restartLocalTerminalAt: nil)
+        }
+
+        targetTab.isConnecting = true
+        errorMessage = nil
+        log("Connecting to \(profile.displayTitle) via \(profile.protocolType.displayName)...")
+
+        let client = ClientFactory.makeClient(
+            profile: profile,
+            credentials: ConnectionCredentials(secret: secret)
+        )
+
+        do {
+            try await client.connect()
+            targetTab.client = client
+            targetTab.profile = profile
+            targetTab.activeSecret = secret
+            targetTab.remoteCapabilities = client.capabilities
+            targetTab.isConnected = true
+            targetTab.isConnecting = false
+            targetTab.remotePath = await client.currentDirectory
+
+            if !profile.initialLocalPath.isEmpty,
+               FileManager.default.fileExists(atPath: profile.initialLocalPath) {
+                self.localPath = profile.initialLocalPath
+                refreshLocal()
+            }
+
+            log("Connected to \(profile.displayTitle) (remote path: \(targetTab.remotePath))")
+            await refreshRemote(for: targetTab)
+            if profile.protocolType == .sftp || profile.protocolType == .scp {
+                showBottomDrawer = true
+                bottomDrawerTab = .terminal
+                targetTab.terminal.startRemoteSSH(profile: profile, remotePath: targetTab.remotePath, secret: secret)
+            }
+        } catch {
+            targetTab.isConnecting = false
+            targetTab.isConnected = false
+            targetTab.client = nil
+            self.errorMessage = error.localizedDescription
+            log("Connection failed: \(error.localizedDescription)", level: "ERROR")
+        }
+    }
+
+    public func trustHostKeyAndConnect(_ prompt: PendingHostKeyPrompt) async {
+        switch prompt.result {
+        case .unknown(let info), .mismatched(_, let info):
+            do {
+                try knownHosts.trust(info: info)
+                log("Trusted SSH host key for \(info.hostKeyIdentifier) (\(info.sha256Fingerprint))")
+            } catch {
+                log("Failed to save known host: \(error.localizedDescription)", level: "WARN")
+            }
+        case .matched:
+            break
+        }
+        pendingHostKeyPrompt = nil
+        await connect(profile: prompt.profile, secret: prompt.secret, inNewTab: prompt.inNewTab, skipHostKeyCheck: true)
+    }
+
+    public func disconnect() async {
+        await activeTab.disconnect(restartLocalTerminalAt: localPath)
+        log("Disconnected.")
+    }
+
+    public func terminateAllSessionsSync() {
+        for (_, task) in runningTasks {
+            task.cancel()
+        }
+        runningTasks.removeAll()
+        for tab in tabs {
+            tab.terminateImmediately()
+        }
+    }
+
+    // MARK: - Local Filesystem & Quick Look
+
+    public func refreshLocal() {
+        localLoading = true
+        let targetPath = localPath
+        let includeHidden = showHiddenFiles
+
+        do {
+            let url = URL(fileURLWithPath: targetPath, isDirectory: true)
+            let keys: [URLResourceKey] = [
+                .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey,
+                .contentModificationDateKey, .creationDateKey
+            ]
+            let contents = try FileManager.default.contentsOfDirectory(
+                at: url,
+                includingPropertiesForKeys: keys,
+                options: includeHidden ? [] : [.skipsHiddenFiles]
+            )
+
+            let items: [FileEntry] = contents.compactMap { itemURL in
+                let values = try? itemURL.resourceValues(forKeys: Set(keys))
+                let attrs = try? FileManager.default.attributesOfItem(atPath: itemURL.path)
+                let perms = (attrs?[.posixPermissions] as? NSNumber)?.uint16Value
+                let ownerName = attrs?[.ownerAccountName] as? String
+                let groupName = attrs?[.groupOwnerAccountName] as? String
+                return FileEntry(
+                    name: itemURL.lastPathComponent,
+                    path: itemURL.path,
+                    isDirectory: values?.isDirectory ?? false,
+                    isSymlink: values?.isSymbolicLink ?? false,
+                    size: Int64(values?.fileSize ?? 0),
+                    modifiedDate: values?.contentModificationDate,
+                    createdDate: values?.creationDate,
+                    permissions: perms,
+                    owner: ownerName,
+                    group: groupName
+                )
+            }
+            localEntries = items
+            localSelection.removeAll()
+        } catch {
+            errorMessage = "Local folder error: \(error.localizedDescription)"
+            log("Local list failed: \(error.localizedDescription)", level: "ERROR")
+        }
+        localLoading = false
+    }
+
+    public func navigateLocal(to path: String) {
+        let expanded = NSString(string: path).expandingTildeInPath
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue {
+            localPath = expanded
+            refreshLocal()
+        } else {
+            errorMessage = "Local directory not found: \(expanded)"
+        }
+    }
+
+    public func navigateLocalUp() {
+        let parent = URL(fileURLWithPath: localPath).deletingLastPathComponent().path
+        navigateLocal(to: parent)
+    }
+
+    public func quickLookSelectedLocalFile() {
+        guard let first = selectedLocalEntries.first else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/qlmanage")
+        proc.arguments = ["-p", first.path]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        try? proc.run()
+    }
+
+    public func copyFinderURLsToLocal(_ urls: [URL]) {
+        let destDir = URL(fileURLWithPath: localPath, isDirectory: true)
+        for src in urls {
+            let dst = destDir.appendingPathComponent(src.lastPathComponent)
+            if src.standardizedFileURL == dst.standardizedFileURL { continue }
+            do {
+                if FileManager.default.fileExists(atPath: dst.path) {
+                    try FileManager.default.removeItem(at: dst)
+                }
+                try FileManager.default.copyItem(at: src, to: dst)
+                log("Copied '\(src.lastPathComponent)' to \(localPath)")
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        refreshLocal()
+    }
+
+    // MARK: - Remote Filesystem
+
+    public func refreshRemote(for specificTab: RemoteSessionTab? = nil) async {
+        let tab = specificTab ?? activeTab
+        guard let client = tab.client, tab.isConnected else { return }
+        tab.remoteLoading = true
+        let target = tab.remotePath
+        let includeHidden = showHiddenFiles
+
+        do {
+            let items = try await client.listDirectory(at: target)
+            tab.remoteEntries = includeHidden ? items : items.filter { !$0.isHidden }
+            tab.remoteSelection.removeAll()
+        } catch {
+            errorMessage = error.localizedDescription
+            log("Remote list failed at \(target): \(error.localizedDescription)", level: "ERROR")
+        }
+        tab.remoteLoading = false
+    }
+
+    public func navigateRemote(to path: String) async {
+        activeTab.remotePath = PathUtilities.normalizeRemotePath(path)
+        await refreshRemote(for: activeTab)
+    }
+
+    public func navigateRemoteUp() async {
+        let parent = PathUtilities.parentRemotePath(activeTab.remotePath)
+        await navigateRemote(to: parent)
+    }
+
+    // MARK: - Transfer Queue (Conflict Check, Parallel Workers, Pause/Resume, Bandwidth Throttle)
+
+    public func uploadLocalEntries(_ entries: [FileEntry]) {
+        let urls = entries.map { URL(fileURLWithPath: $0.path) }
+        uploadLocalURLs(urls, toRemoteDir: activeTab.remotePath)
+    }
+
+    public func uploadLocalURLs(_ urls: [URL], toRemoteDir targetDir: String? = nil) {
+        let tab = activeTab
+        guard tab.isConnected, let client = tab.client else {
+            errorMessage = "Connect to a remote server first."
+            return
+        }
+        let destDir = PathUtilities.normalizeRemotePath(targetDir ?? tab.remotePath)
+
+        Task {
+            applyToAllConflictAction = nil
+            var existingNames = Set(tab.remoteEntries.map(\.name))
+
+            for url in urls {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+                var finalName = url.lastPathComponent
+
+                if !isDir.boolValue, let existing = tab.remoteEntries.first(where: { $0.name == finalName && !$0.isDirectory }) {
+                    let localAttrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+                    let localSize = (localAttrs?[.size] as? Int64) ?? 0
+                    let localMod = localAttrs?[.modificationDate] as? Date
+                    let conflict = TransferConflict(
+                        fileName: finalName,
+                        direction: .upload,
+                        sourceSize: localSize,
+                        sourceModified: localMod,
+                        destinationSize: existing.size,
+                        destinationModified: existing.modifiedDate
+                    )
+                    let action = await resolveConflict(conflict)
+                    switch action {
+                    case .skip:
+                        log("Skipped upload of '\(finalName)'")
+                        continue
+                    case .overwrite:
+                        break
+                    case .overwriteIfNewer:
+                        let lTime = localMod?.timeIntervalSince1970 ?? 0
+                        let rTime = existing.modifiedDate?.timeIntervalSince1970 ?? 0
+                        if lTime <= rTime {
+                            log("Skipped '\(finalName)' (remote is newer or same)")
+                            continue
+                        }
+                    case .keepBoth:
+                        finalName = ConflictNaming.autoRename(finalName, existingNames: existingNames)
+                        existingNames.insert(finalName)
+                    }
+                }
+
+                let targetRemote = PathUtilities.joinRemotePath(destDir, finalName)
+                let item = TransferItem(
+                    direction: .upload,
+                    fileName: finalName,
+                    localURL: url,
+                    remotePath: targetRemote,
+                    isDirectory: isDir.boolValue
+                )
+                transferContexts[item.id] = QueuedTransferContext(tabID: tab.id, client: client)
+                transferQueue.append(item)
+            }
+            applyToAllConflictAction = nil
+            scheduleQueueWorkers()
+        }
+    }
+
+    public func downloadRemoteEntries(_ entries: [FileEntry], toLocalDir targetDir: String? = nil) {
+        let tab = activeTab
+        guard tab.isConnected, let client = tab.client else { return }
+        let destDir = URL(fileURLWithPath: targetDir ?? localPath, isDirectory: true)
+
+        Task {
+            applyToAllConflictAction = nil
+            var existingNames = Set((try? FileManager.default.contentsOfDirectory(atPath: destDir.path)) ?? [])
+
+            for entry in entries {
+                var finalName = entry.name
+                let candidateDest = destDir.appendingPathComponent(finalName)
+
+                if !entry.isDirectory, FileManager.default.fileExists(atPath: candidateDest.path) {
+                    let localAttrs = try? FileManager.default.attributesOfItem(atPath: candidateDest.path)
+                    let localSize = (localAttrs?[.size] as? Int64) ?? 0
+                    let localMod = localAttrs?[.modificationDate] as? Date
+                    let conflict = TransferConflict(
+                        fileName: finalName,
+                        direction: .download,
+                        sourceSize: entry.size,
+                        sourceModified: entry.modifiedDate,
+                        destinationSize: localSize,
+                        destinationModified: localMod
+                    )
+                    let action = await resolveConflict(conflict)
+                    switch action {
+                    case .skip:
+                        log("Skipped download of '\(finalName)'")
+                        continue
+                    case .overwrite:
+                        break
+                    case .overwriteIfNewer:
+                        let rTime = entry.modifiedDate?.timeIntervalSince1970 ?? 0
+                        let lTime = localMod?.timeIntervalSince1970 ?? 0
+                        if rTime <= lTime {
+                            log("Skipped '\(finalName)' (local is newer or same)")
+                            continue
+                        }
+                    case .keepBoth:
+                        finalName = ConflictNaming.autoRename(finalName, existingNames: existingNames)
+                        existingNames.insert(finalName)
+                    }
+                }
+
+                let localDest = destDir.appendingPathComponent(finalName)
+                let item = TransferItem(
+                    direction: .download,
+                    fileName: finalName,
+                    localURL: localDest,
+                    remotePath: entry.path,
+                    isDirectory: entry.isDirectory,
+                    progress: TransferProgress(bytesTransferred: 0, totalBytes: entry.size)
+                )
+                transferContexts[item.id] = QueuedTransferContext(tabID: tab.id, client: client)
+                transferQueue.append(item)
+            }
+            applyToAllConflictAction = nil
+            scheduleQueueWorkers()
+        }
+    }
+
+    private func resolveConflict(_ conflict: TransferConflict) async -> ConflictAction {
+        if let remembered = applyToAllConflictAction {
+            return remembered
+        }
+        return await withCheckedContinuation { continuation in
+            self.pendingConflictPrompt = PendingConflictPrompt(conflict: conflict) { [weak self] action, applyAll in
+                if applyAll {
+                    self?.applyToAllConflictAction = action
+                }
+                self?.pendingConflictPrompt = nil
+                continuation.resume(returning: action)
+            }
+        }
+    }
+
+    public func executeSyncActions(_ actions: [SyncActionItem]) {
+        let tab = activeTab
+        guard tab.isConnected, let client = tab.client else { return }
+        let selected = actions.filter(\.isSelected)
+        guard !selected.isEmpty else { return }
+
+        Task {
+            for action in selected {
+                switch action.operation {
+                case .upload:
+                    let item = TransferItem(
+                        direction: .upload,
+                        fileName: action.fileName,
+                        localURL: URL(fileURLWithPath: action.localPath),
+                        remotePath: action.remotePath
+                    )
+                    transferContexts[item.id] = QueuedTransferContext(tabID: tab.id, client: client)
+                    transferQueue.append(item)
+                case .download:
+                    let item = TransferItem(
+                        direction: .download,
+                        fileName: action.fileName,
+                        localURL: URL(fileURLWithPath: action.localPath),
+                        remotePath: action.remotePath
+                    )
+                    transferContexts[item.id] = QueuedTransferContext(tabID: tab.id, client: client)
+                    transferQueue.append(item)
+                case .deleteRemote:
+                    do {
+                        try await client.delete(path: action.remotePath, isDirectory: false)
+                        log("Sync deleted remote '\(action.fileName)'")
+                    } catch {
+                        log("Sync delete remote failed: \(error.localizedDescription)", level: "ERROR")
+                    }
+                case .deleteLocal:
+                    do {
+                        try FileManager.default.removeItem(atPath: action.localPath)
+                        log("Sync deleted local '\(action.fileName)'")
+                    } catch {
+                        log("Sync delete local failed: \(error.localizedDescription)", level: "ERROR")
+                    }
+                }
+            }
+            refreshLocal()
+            await refreshRemote(for: tab)
+            scheduleQueueWorkers()
+        }
+    }
+
+    public func pauseTransferItem(id: UUID) {
+        guard let idx = transferQueue.firstIndex(where: { $0.id == id }) else { return }
+        if transferQueue[idx].status == .running {
+            runningTasks[id]?.cancel()
+            runningTasks.removeValue(forKey: id)
+            transferQueue[idx].status = .paused
+            scheduleQueueWorkers()
+        } else if transferQueue[idx].status == .queued {
+            transferQueue[idx].status = .paused
+        }
+    }
+
+    public func resumeTransferItem(id: UUID) {
+        guard let idx = transferQueue.firstIndex(where: { $0.id == id }) else { return }
+        if transferQueue[idx].status == .paused {
+            transferQueue[idx].status = .queued
+            scheduleQueueWorkers()
+        }
+    }
+
+    public func pauseAllTransfers() {
+        for item in transferQueue where item.status == .running || item.status == .queued {
+            pauseTransferItem(id: item.id)
+        }
+    }
+
+    public func resumeAllTransfers() {
+        for idx in transferQueue.indices where transferQueue[idx].status == .paused {
+            transferQueue[idx].status = .queued
+        }
+        scheduleQueueWorkers()
+    }
+
+    public func retryTransfer(id: UUID) {
+        guard let idx = transferQueue.firstIndex(where: { $0.id == id }) else { return }
+        if transferContexts[id] == nil, let client = activeTab.client {
+            transferContexts[id] = QueuedTransferContext(tabID: activeTab.id, client: client)
+        }
+        transferQueue[idx].status = .queued
+        transferQueue[idx].progress = TransferProgress(bytesTransferred: 0, totalBytes: transferQueue[idx].progress.totalBytes)
+        scheduleQueueWorkers()
+    }
+
+    public func cancelTransferItem(id: UUID) {
+        guard let idx = transferQueue.firstIndex(where: { $0.id == id }) else { return }
+        if transferQueue[idx].status == .running {
+            runningTasks[id]?.cancel()
+            runningTasks.removeValue(forKey: id)
+            transferQueue[idx].status = .cancelled
+            scheduleQueueWorkers()
+        } else if transferQueue[idx].status == .queued || transferQueue[idx].status == .paused {
+            transferQueue[idx].status = .cancelled
+        }
+    }
+
+    public func clearCompletedTransfers() {
+        let terminalIDs = Set(transferQueue.filter { $0.status.isTerminal }.map(\.id))
+        transferQueue.removeAll { terminalIDs.contains($0.id) }
+        for id in terminalIDs {
+            transferContexts.removeValue(forKey: id)
+        }
+    }
+
+    private func scheduleQueueWorkers() {
+        let maxSlots = max(1, maxConcurrentTransfers)
+        while runningTasks.count < maxSlots {
+            guard let nextIndex = transferQueue.firstIndex(where: { $0.status == .queued }) else {
+                break
+            }
+            let item = transferQueue[nextIndex]
+            let itemID = item.id
+            guard let ctx = transferContexts[itemID] else {
+                transferQueue[nextIndex].status = .failed("Session closed")
+                continue
+            }
+
+            transferQueue[nextIndex].status = .running
+            let limitKBps = bandwidthLimitKBps
+            let startTime = Date()
+
+            let task = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    switch item.direction {
+                    case .upload:
+                        try await self.executeUpload(client: ctx.client, item: item, itemID: itemID, limitKBps: limitKBps, startTime: startTime)
+                    case .download:
+                        try await self.executeDownload(client: ctx.client, item: item, itemID: itemID, limitKBps: limitKBps, startTime: startTime)
+                    }
+                    if let idx = self.transferQueue.firstIndex(where: { $0.id == itemID }), self.transferQueue[idx].status == .running {
+                        self.transferQueue[idx].status = .completed
+                    }
+                    if item.direction == .upload {
+                        if let tab = self.tabs.first(where: { $0.id == ctx.tabID }) {
+                            await self.refreshRemote(for: tab)
+                        }
+                    } else {
+                        self.refreshLocal()
+                    }
+                } catch is CancellationError {
+                    if let idx = self.transferQueue.firstIndex(where: { $0.id == itemID }), self.transferQueue[idx].status == .running {
+                        self.transferQueue[idx].status = .cancelled
+                    }
+                } catch {
+                    if let idx = self.transferQueue.firstIndex(where: { $0.id == itemID }), self.transferQueue[idx].status == .running {
+                        self.transferQueue[idx].status = .failed(error.localizedDescription)
+                    }
+                    self.log("Transfer failed (\(item.fileName)): \(error.localizedDescription)", level: "ERROR")
+                }
+                self.runningTasks.removeValue(forKey: itemID)
+                self.scheduleQueueWorkers()
+            }
+            runningTasks[itemID] = task
+        }
+    }
+
+    private func applyBandwidthThrottleIfNeeded(bytesTransferred: Int64, limitKBps: Int, startTime: Date) {
+        guard limitKBps > 0, bytesTransferred > 0 else { return }
+        let bytesPerSecond = Double(limitKBps) * 1024.0
+        let expectedElapsed = Double(bytesTransferred) / bytesPerSecond
+        let actualElapsed = Date().timeIntervalSince(startTime)
+        if expectedElapsed > actualElapsed {
+            let sleepSeconds = min(0.5, expectedElapsed - actualElapsed)
+            usleep(useconds_t(sleepSeconds * 1_000_000))
+        }
+    }
+
+    private func executeUpload(client: any RemoteFileSystem, item: TransferItem, itemID: UUID, limitKBps: Int, startTime: Date) async throws {
+        if item.isDirectory {
+            try await uploadDirectoryRecursive(client: client, localURL: item.localURL, remotePath: item.remotePath, itemID: itemID, limitKBps: limitKBps, startTime: startTime)
+        } else {
+            log("Uploading \(item.fileName) -> \(item.remotePath)")
+            try await client.upload(localURL: item.localURL, remotePath: item.remotePath) { progress in
+                if limitKBps > 0 {
+                    let bps = Double(limitKBps) * 1024.0
+                    let expected = Double(progress.bytesTransferred) / bps
+                    let actual = Date().timeIntervalSince(startTime)
+                    if expected > actual {
+                        usleep(useconds_t(min(0.4, expected - actual) * 1_000_000))
+                    }
+                }
+                Task { @MainActor in
+                    if let idx = self.transferQueue.firstIndex(where: { $0.id == itemID }) {
+                        self.transferQueue[idx].progress = progress
+                    }
+                }
+            }
+            log("Uploaded \(item.fileName)")
+        }
+    }
+
+    private func uploadDirectoryRecursive(
+        client: any RemoteFileSystem,
+        localURL: URL,
+        remotePath: String,
+        itemID: UUID,
+        limitKBps: Int,
+        startTime: Date
+    ) async throws {
+        try? await client.createDirectory(at: remotePath)
+        let children = try FileManager.default.contentsOfDirectory(at: localURL, includingPropertiesForKeys: [.isDirectoryKey])
+        for child in children {
+            try Task.checkCancellation()
+            let vals = try? child.resourceValues(forKeys: [.isDirectoryKey])
+            let childRemote = PathUtilities.joinRemotePath(remotePath, child.lastPathComponent)
+            if vals?.isDirectory == true {
+                try await uploadDirectoryRecursive(client: client, localURL: child, remotePath: childRemote, itemID: itemID, limitKBps: limitKBps, startTime: startTime)
+            } else {
+                try await client.upload(localURL: child, remotePath: childRemote) { progress in
+                    Task { @MainActor in
+                        if let idx = self.transferQueue.firstIndex(where: { $0.id == itemID }) {
+                            self.transferQueue[idx].progress = progress
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func executeDownload(client: any RemoteFileSystem, item: TransferItem, itemID: UUID, limitKBps: Int, startTime: Date) async throws {
+        if item.isDirectory {
+            try await downloadDirectoryRecursive(client: client, remotePath: item.remotePath, localURL: item.localURL, itemID: itemID)
+        } else {
+            log("Downloading \(item.remotePath) -> \(item.localURL.path)")
+            try await client.download(remotePath: item.remotePath, localURL: item.localURL) { progress in
+                if limitKBps > 0 {
+                    let bps = Double(limitKBps) * 1024.0
+                    let expected = Double(progress.bytesTransferred) / bps
+                    let actual = Date().timeIntervalSince(startTime)
+                    if expected > actual {
+                        usleep(useconds_t(min(0.4, expected - actual) * 1_000_000))
+                    }
+                }
+                Task { @MainActor in
+                    if let idx = self.transferQueue.firstIndex(where: { $0.id == itemID }) {
+                        self.transferQueue[idx].progress = progress
+                    }
+                }
+            }
+            log("Downloaded \(item.fileName)")
+        }
+    }
+
+    private func downloadDirectoryRecursive(
+        client: any RemoteFileSystem,
+        remotePath: String,
+        localURL: URL,
+        itemID: UUID
+    ) async throws {
+        try FileManager.default.createDirectory(at: localURL, withIntermediateDirectories: true)
+        let children = try await client.listDirectory(at: remotePath)
+        for child in children {
+            try Task.checkCancellation()
+            let childLocal = localURL.appendingPathComponent(child.name)
+            if child.isDirectory {
+                try await downloadDirectoryRecursive(client: client, remotePath: child.path, localURL: childLocal, itemID: itemID)
+            } else {
+                try await client.download(remotePath: child.path, localURL: childLocal) { progress in
+                    Task { @MainActor in
+                        if let idx = self.transferQueue.firstIndex(where: { $0.id == itemID }) {
+                            self.transferQueue[idx].progress = progress
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Remote File Edit & Keep Remote Up to Date
+
+    public func editRemoteFile(_ entry: FileEntry) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected, !entry.isDirectory else { return }
+        let tabID = tab.id
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let tempURL = try tab.remoteEditManager.makeTempURL(for: entry.path)
+                self.log("Opening remote file '\(entry.name)' for editing...")
+                try await client.download(remotePath: entry.path, localURL: tempURL) { _ in }
+                tab.remoteEditManager.beginWatching(localURL: tempURL, remotePath: entry.path) { [weak self] changedURL, targetRemote in
+                    guard let self else { return }
+                    self.log("Detected save on '\(changedURL.lastPathComponent)', auto-uploading to \(targetRemote)")
+                    let item = TransferItem(
+                        direction: .upload,
+                        fileName: "\(changedURL.lastPathComponent) (auto-save)",
+                        localURL: changedURL,
+                        remotePath: targetRemote
+                    )
+                    self.transferContexts[item.id] = QueuedTransferContext(tabID: tabID, client: client)
+                    self.transferQueue.append(item)
+                    self.scheduleQueueWorkers()
+                }
+            } catch {
+                self.errorMessage = error.localizedDescription
+                self.log("Remote edit failed: \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+    }
+
+    public func toggleKeepRemoteUpToDate() {
+        let tab = activeTab
+        if tab.isSyncWatching {
+            tab.syncWatcher.stop()
+            tab.isSyncWatching = false
+            log("Keep Remote Up to Date disabled for \(tab.title).")
+        } else {
+            guard tab.isConnected, let client = tab.client else {
+                errorMessage = "Connect to a remote server before enabling Keep Remote Up to Date."
+                return
+            }
+            let localDir = localPath
+            let remoteDir = tab.remotePath
+            let tabID = tab.id
+            tab.syncWatcher.start(localRoot: localDir, remoteRoot: remoteDir) { [weak self] changedURL, targetRemote in
+                guard let self else { return }
+                self.log("Sync detected change: \(changedURL.lastPathComponent) -> \(targetRemote)")
+                let item = TransferItem(
+                    direction: .upload,
+                    fileName: "\(changedURL.lastPathComponent) (sync)",
+                    localURL: changedURL,
+                    remotePath: targetRemote
+                )
+                self.transferContexts[item.id] = QueuedTransferContext(tabID: tabID, client: client)
+                self.transferQueue.append(item)
+                self.scheduleQueueWorkers()
+            }
+            tab.isSyncWatching = true
+            log("Keep Remote Up to Date ENABLED (\(localDir) -> \(remoteDir))")
+        }
+    }
+
+    // MARK: - SSH Terminal
+
+    public func reconnectEmbeddedSSHTerminal() {
+        let tab = activeTab
+        guard let profile = tab.profile else { return }
+        tab.terminal.startRemoteSSH(profile: profile, remotePath: tab.remotePath, secret: tab.activeSecret)
+    }
+
+    public func openSSHTerminal() {
+        let tab = activeTab
+        guard let profile = tab.profile else { return }
+        do {
+            try SSHTerminalLauncher.openTerminal(profile: profile, remotePath: tab.remotePath)
+            log("Opened Terminal.app at \(tab.remotePath)")
+        } catch {
+            errorMessage = error.localizedDescription
+            log("SSH Terminal failed: \(error.localizedDescription)", level: "ERROR")
+        }
+    }
+
+    // MARK: - File Operations (mkdir, rename, delete, chmod, chown)
+
+    public func createFolder(name: String, in pane: ActivePane) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        switch pane {
+        case .local:
+            let dest = URL(fileURLWithPath: localPath).appendingPathComponent(trimmed)
+            do {
+                try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+                log("Created local folder \(trimmed)")
+                refreshLocal()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        case .remote:
+            let tab = activeTab
+            guard let client = tab.client else { return }
+            let dest = PathUtilities.joinRemotePath(tab.remotePath, trimmed)
+            do {
+                try await client.createDirectory(at: dest)
+                log("Created remote folder \(dest)")
+                await refreshRemote(for: tab)
+            } catch {
+                errorMessage = error.localizedDescription
+                log("Create folder failed: \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+    }
+
+    public func rename(entry: FileEntry, newName: String, in pane: ActivePane) async {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != entry.name else { return }
+
+        switch pane {
+        case .local:
+            let src = URL(fileURLWithPath: entry.path)
+            let dst = src.deletingLastPathComponent().appendingPathComponent(trimmed)
+            do {
+                try FileManager.default.moveItem(at: src, to: dst)
+                log("Renamed local '\(entry.name)' -> '\(trimmed)'")
+                refreshLocal()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        case .remote:
+            let tab = activeTab
+            guard let client = tab.client else { return }
+            let parent = PathUtilities.parentRemotePath(entry.path)
+            let dst = PathUtilities.joinRemotePath(parent, trimmed)
+            do {
+                try await client.rename(from: entry.path, to: dst)
+                log("Renamed remote '\(entry.name)' -> '\(trimmed)'")
+                await refreshRemote(for: tab)
+            } catch {
+                errorMessage = error.localizedDescription
+                log("Rename failed: \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+    }
+
+    public func delete(entries: [FileEntry], in pane: ActivePane) async {
+        switch pane {
+        case .local:
+            for entry in entries {
+                do {
+                    try FileManager.default.removeItem(atPath: entry.path)
+                    log("Deleted local '\(entry.name)'")
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+            refreshLocal()
+        case .remote:
+            let tab = activeTab
+            guard let client = tab.client else { return }
+            for entry in entries {
+                do {
+                    try await client.delete(path: entry.path, isDirectory: entry.isDirectory)
+                    log("Deleted remote '\(entry.path)'")
+                } catch {
+                    errorMessage = error.localizedDescription
+                    log("Delete failed for \(entry.name): \(error.localizedDescription)", level: "ERROR")
+                }
+            }
+            await refreshRemote(for: tab)
+        }
+    }
+
+    public func changePermissions(entry: FileEntry, mode: UInt16, in pane: ActivePane) async {
+        switch pane {
+        case .local:
+            do {
+                try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: mode)], ofItemAtPath: entry.path)
+                log("Changed local permissions on '\(entry.name)' to \(String(format: "%04o", mode))")
+                refreshLocal()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        case .remote:
+            let tab = activeTab
+            guard let client = tab.client else { return }
+            do {
+                try await client.changePermissions(path: entry.path, mode: mode)
+                log("Changed remote permissions on '\(entry.name)' to \(String(format: "%04o", mode))")
+                await refreshRemote(for: tab)
+            } catch {
+                errorMessage = error.localizedDescription
+                log("Chmod failed: \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+    }
+
+    public func changeOwnership(entry: FileEntry, owner: String?, group: String?, in pane: ActivePane) async {
+        switch pane {
+        case .local:
+            var attrs: [FileAttributeKey: Any] = [:]
+            if let owner, !owner.isEmpty { attrs[.ownerAccountName] = owner }
+            if let group, !group.isEmpty { attrs[.groupOwnerAccountName] = group }
+            guard !attrs.isEmpty else { return }
+            do {
+                try FileManager.default.setAttributes(attrs, ofItemAtPath: entry.path)
+                log("Changed local owner on '\(entry.name)' to \(owner ?? ""):\(group ?? "")")
+                refreshLocal()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        case .remote:
+            let tab = activeTab
+            guard let client = tab.client else { return }
+            do {
+                try await client.changeOwnership(path: entry.path, owner: owner, group: group)
+                log("Changed remote owner on '\(entry.name)' to \(owner ?? ""):\(group ?? "")")
+                await refreshRemote(for: tab)
+            } catch {
+                errorMessage = error.localizedDescription
+                log("Chown failed: \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+    }
+
+    // MARK: - Selection Helpers
+
+    public var selectedLocalEntries: [FileEntry] {
+        localEntries.filter { localSelection.contains($0.id) }
+    }
+
+    public var activeSelectedEntries: [FileEntry] {
+        activePane == .local ? selectedLocalEntries : selectedRemoteEntries
+    }
+}
