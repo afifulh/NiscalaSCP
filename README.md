@@ -19,26 +19,33 @@ Native macOS dual-pane file transfer client & SSH terminal inspired by **WinSCP*
   - Interactive **Breadcrumbs** + **★ Favorite Folders** per host
   - Full column sorting (**Name**, **Size**, **Modified**, **Created**, **Owner**)
   - Inline filter & **Recursive Subfolder Search** (`⌘F`), Quick Look (`⌘Y`), **Auto / Light / Dark** appearance
-- **Multi-Tab Sessions & Native PTY Terminal**:
-  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, double-click to connect, `~/.ssh/config` import
+- **Multi-Tab Sessions, Importer & Native PTY Terminal**:
+  - Multiple simultaneous hosts (`⌘T`, `⌘W`, `⌘1`–`⌘9`), **Host Groups**, double-click host to connect
+  - **Session Importer (`⌥⌘I`) & Exporter**: Import with preview & duplicate detection from **Termius** (CSV / SSH Config / JSON), **WinSCP** (`.ini`), **FileZilla** (`sitemanager.xml`), **Cyberduck** (`.duck` & auto-detect), **OpenSSH Config**, **CSV**, and **NiscalaSCP JSON** — plus export to **JSON** or **OpenSSH Config**
   - **Single Sign-On** into both SFTP/SCP and the bottom SSH terminal (`forkpty` controlling PTY with `Ctrl+C`, `Tab`, ANSI colors, blinking cursor, **Follow Dir**, and 2D VT100 alternate screen for `vim`/`nano`/`htop`)
   - Guaranteed SSH & PTY cleanup on tab close and app quit (`⌘Q`)
-- **Advanced Transfers, Security & Auto-Updates**:
+- **Advanced Transfers, Password Managers & Auto-Updates**:
+  - **Double-click** any Local or Remote file to **Edit / Preview** in your default macOS app (with automatic re-upload on save for remote files)
   - Two-way **Drag & Drop** (including drop directly onto specific folder rows & from Finder)
   - **Overwrite / Conflict Prompt** (Overwrite, Skip, Keep Both, Overwrite if Newer, Apply to All)
   - **Transfer Queue** with real-time Speed (`MB/s`), `ETA`, Pause/Resume (byte-offset resume on SFTP/FTP), Parallel Concurrency (`1x–4x`), and Bandwidth Limit
-  - **Directory Synchronize** (diff preview), **Keep Remote Up to Date** (`⌥⌘U`), **Remote Edit** (auto-upload on save)
-  - **AES-256-GCM Encrypted Local Vault** (`0600`, zero Keychain popups), **In-App Help Center** (`⌘?`), and **Automatic GitHub Releases Updater** (SHA-256 verified)
+  - **Directory Synchronize** (diff preview), **Keep Remote Up to Date** (`⌥⌘U`)
+  - **External Password Managers + Encrypted Vault**: Fetch passwords dynamically at connect time (RAM-only) from **Bitwarden / Vaultwarden** (`rbw`/`bw`), **1Password** (`op` + Touch ID), **KeePassXC**, **macOS Keychain / Apple Passwords AutoFill**, **Unix `pass`**, or any **Custom Command** — or store locally in an **AES-256-GCM Encrypted Vault** (`0600`, zero Keychain popups)
+  - **In-App Help Center** (`⌘?`) and **Automatic GitHub Releases Updater** (SHA-256 verified)
 
 ## Screenshots
 
-| Dark Mode | Saved Sessions & Host Groups |
+| Dark Mode | Saved Sessions & Password Managers |
 | :---: | :---: |
 | ![Dark Mode](docs/screenshots/main-dark.png) | ![Saved Sessions](docs/screenshots/connection-sheet.png) |
 
-| Built-in TFTP Server | In-App Help Center |
+| Session Importer (Termius, WinSCP, FileZilla, Cyberduck) | Built-in TFTP Server |
 | :---: | :---: |
-| ![TFTP Server](docs/screenshots/tftp-server.png) | ![Help Center](docs/screenshots/help-center.png) |
+| ![Session Importer](docs/screenshots/import-sessions.png) | ![TFTP Server](docs/screenshots/tftp-server.png) |
+
+| In-App Help Center | |
+| :---: | :---: |
+| ![Help Center](docs/screenshots/help-center.png) | |
 
 ## Installation
 

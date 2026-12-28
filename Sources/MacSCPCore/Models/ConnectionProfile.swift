@@ -37,6 +37,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var useHTTPS: Bool
     public var allowInsecureCerts: Bool
     public var favoriteRemotePaths: [String]
+    public var passwordSource: PasswordManagerReference?
 
     public init(
         id: UUID = UUID(),
@@ -52,7 +53,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         ftpTLSMode: FTPTLSMode = .explicit,
         useHTTPS: Bool = true,
         allowInsecureCerts: Bool = false,
-        favoriteRemotePaths: [String] = []
+        favoriteRemotePaths: [String] = [],
+        passwordSource: PasswordManagerReference? = nil
     ) {
         self.id = id
         self.name = name
@@ -68,12 +70,13 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.useHTTPS = useHTTPS
         self.allowInsecureCerts = allowInsecureCerts
         self.favoriteRemotePaths = favoriteRemotePaths
+        self.passwordSource = passwordSource
     }
 
-    // Backward-compatible decoder so existing profiles.json without `group` or `favoriteRemotePaths` still load cleanly
+    // Backward-compatible decoder so existing profiles.json without newer fields still load cleanly
     private enum CodingKeys: String, CodingKey {
         case id, name, group, protocolType, host, port, username, authMethod
-        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths
+        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,6 +95,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.useHTTPS = try c.decodeIfPresent(Bool.self, forKey: .useHTTPS) ?? true
         self.allowInsecureCerts = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureCerts) ?? false
         self.favoriteRemotePaths = try c.decodeIfPresent([String].self, forKey: .favoriteRemotePaths) ?? []
+        self.passwordSource = try c.decodeIfPresent(PasswordManagerReference.self, forKey: .passwordSource)
     }
 
     public var normalizedGroup: String {

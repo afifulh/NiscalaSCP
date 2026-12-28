@@ -8,11 +8,15 @@ NiscalaSCP is a native macOS dual-pane file transfer client and SSH terminal ins
 
 1. Press **`⌘N`** (or click **`+`** in the tab bar) to open **Saved Sessions**.
 2. Select a protocol (**SFTP**, **SCP**, **FTP**, **FTPS**, **WebDAV**, **Amazon S3**, or **TFTP**).
-3. Organize your hosts into **Host Groups** (e.g. `Production`, `Staging`, `Network`) or click **Import ~/.ssh/config** to import existing SSH hosts automatically.
-4. Click **Save** to store the profile (secrets are encrypted locally with AES-256-GCM in `~/Library/Application Support/NiscalaSCP/vault.enc` — no macOS Keychain popups).
-5. **Double-click** any saved host to connect immediately.
+3. Organize your hosts into **Host Groups** (e.g. `Production`, `Staging`, `Network`) or click **Import…** (`⌥⌘I`) to migrate sessions from **Termius** (CSV / SSH Config / JSON), **WinSCP** (`.ini`), **FileZilla** (`sitemanager.xml`), **Cyberduck** (`.duck`), **OpenSSH Config**, **CSV**, or **NiscalaSCP JSON**.
+4. Choose a **Password Source**:
+   - **NiscalaSCP Vault** (default): AES-256-GCM encrypted in `~/Library/Application Support/NiscalaSCP/vault.enc` (with *Remember password* enabled on Connect).
+   - **External Password Manager** (never stored on disk): **Bitwarden / Vaultwarden** (`rbw` or `bw` CLI with RAM-only unlock & item browser), **1Password** (`op` CLI with Touch ID), **KeePassXC** (`.kdbx`), **macOS Keychain**, **Unix `pass`**, or any **Custom Command**. Native macOS AutoFill is also supported on Username & Password fields.
+5. **Double-click** any saved host to connect immediately, or use **Export** to back up your sessions to **JSON** or **OpenSSH Config** (passwords excluded).
 
-![Saved Sessions & Host Groups](screenshots/connection-sheet.png)
+![Saved Sessions & Password Managers](screenshots/connection-sheet.png)
+
+![Session Importer](screenshots/import-sessions.png)
 
 ## 2. Multi-Tab Sessions
 
@@ -29,12 +33,12 @@ NiscalaSCP is a native macOS dual-pane file transfer client and SSH terminal ins
 
 ## 4. Transfers, Drag & Drop, and Synchronization
 
+- **Double-Click to Edit / Preview**: Double-clicking any **Local** file opens it in your default macOS app. Double-clicking any **Remote** file downloads it to a temp folder, opens it in your default editor/preview app, and automatically uploads changes on save.
 - **Drag & Drop**: Drag files between **Local ↔ Remote** or directly from **macOS Finder** into the Remote pane — or drop directly onto a specific folder row to transfer inside that folder.
 - **Conflict Resolution**: When a destination file already exists, choose **Overwrite**, **Skip**, **Keep Both (Auto-Rename)**, or **Overwrite if Newer** (with *Apply to all* support).
 - **Transfer Queue**: View live speed (`MB/s`), `ETA`, **Pause/Resume** (byte-offset resume on SFTP & FTP), adjust parallel concurrency (`1x–4x`), or set a bandwidth cap (`512 KB/s` – `10 MB/s`).
 - **Directory Synchronize (`⇧⌘S`)**: Preview 1-way or bidirectional diffs before executing.
 - **Keep Remote Up to Date (`⌥⌘U`)**: Automatically uploads local file changes in real time.
-- **Remote File Editing**: Right-click any remote file → **Edit in Default Editor (Auto-Upload)** to edit locally and automatically re-upload on save.
 
 ## 5. Always-Dark Embedded Terminal
 

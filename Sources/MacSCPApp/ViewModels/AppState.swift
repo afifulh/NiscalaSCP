@@ -36,6 +36,13 @@ public struct PendingConflictPrompt: Identifiable {
     let resolve: (ConflictAction, Bool) -> Void
 }
 
+public struct PendingVaultUnlockPrompt: Identifiable {
+    public let id = UUID()
+    public let provider: PasswordManagerProvider
+    public let databasePath: String?
+    public let onUnlocked: @MainActor () async -> Void
+}
+
 private struct QueuedTransferContext {
     let tabID: UUID
     let client: any RemoteFileSystem
@@ -100,6 +107,7 @@ public final class AppState {
     public var showHiddenFiles = false
     public var autoFollowRemoteDir = false
     public var showConnectionSheet = false
+    public var showImportSheet = false
     public var showSynchronizeSheet = false
     public var showUpdateSheet = false
     public var showAboutSheet = false
@@ -126,6 +134,11 @@ public final class AppState {
     public var pendingDelete: (pane: ActivePane, entries: [FileEntry])?
     public var pendingHostKeyPrompt: PendingHostKeyPrompt?
     public var pendingConflictPrompt: PendingConflictPrompt?
+    public var pendingVaultUnlockPrompt: PendingVaultUnlockPrompt?
+
+    // In-memory-only password manager unlock sessions (never written to disk)
+    private var bitwardenSessionToken: String?
+    private var keepassMasterPasswords: [String: String] = [:]
 
     // Transfer Queue, Updater & Logs
     public var transferQueue: [TransferItem] = []
@@ -411,6 +424,73 @@ public final class AppState {
         vault.loadSecret(for: profileID) ?? ""
     }
 
+    public func isDuplicateProfile(_ candidate: ConnectionProfile) -> Bool {
+        profiles.contains { existing in
+            existing.protocolType == candidate.protocolType
+                && existing.host.caseInsensitiveCompare(candidate.host) == .orderedSame
+                && existing.port == candidate.port
+                && existing.username == candidate.username
+                && existing.name.caseInsensitiveCompare(candidate.name) == .orderedSame
+        }
+    }
+
+    @discardableResult
+    public func commitImportedSessions(
+        _ items: [ImportedSession],
+        includeSecrets: Bool,
+        groupOverride: String? = nil,
+        overwriteDuplicates: Bool = false
+    ) -> (imported: Int, skipped: Int) {
+        let trimmedGroup = groupOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var importedCount = 0
+        var skippedCount = 0
+
+        for item in items {
+            var profile = item.profile
+            if !trimmedGroup.isEmpty {
+                profile.group = trimmedGroup
+            }
+
+            if let existing = profiles.first(where: {
+                $0.protocolType == profile.protocolType
+                    && $0.host.caseInsensitiveCompare(profile.host) == .orderedSame
+                    && $0.port == profile.port
+                    && $0.username == profile.username
+                    && $0.name.caseInsensitiveCompare(profile.name) == .orderedSame
+            }) {
+                if overwriteDuplicates {
+                    profile.id = existing.id
+                } else {
+                    skippedCount += 1
+                    continue
+                }
+            }
+
+            do {
+                profiles = try profileStore.upsert(profile)
+                if includeSecrets, let sec = item.secret, !sec.isEmpty {
+                    try? vault.saveSecret(sec, for: profile.id)
+                }
+                importedCount += 1
+            } catch {
+                log("Failed to import \(profile.displayTitle): \(error.localizedDescription)", level: "ERROR")
+            }
+        }
+
+        if importedCount > 0 {
+            log("Imported \(importedCount) session(s)\(skippedCount > 0 ? ", skipped \(skippedCount) duplicate(s)" : "")")
+        }
+        return (importedCount, skippedCount)
+    }
+
+    public func exportProfilesJSON() -> Data? {
+        try? SessionImporter.exportProfilesToJSON(profiles)
+    }
+
+    public func exportProfilesSSHConfig() -> String {
+        SessionImporter.exportProfilesToSSHConfig(profiles)
+    }
+
     @discardableResult
     public func importSSHConfig() -> Int {
         let imported = SSHConfigImporter.loadDefaultSSHConfig()
@@ -436,9 +516,101 @@ public final class AppState {
         return addedCount
     }
 
+    // MARK: - External Password Manager Resolution (In-Memory Only)
+
+    public func resolveSecret(for profile: ConnectionProfile, fallbackSecret: String) async throws -> String {
+        guard let source = profile.passwordSource, source.provider != .localVault else {
+            return fallbackSecret
+        }
+        let bwToken = bitwardenSessionToken
+        let kpMaster = source.databasePath.flatMap { keepassMasterPasswords[$0] }
+        return try await Task.detached(priority: .userInitiated) {
+            try PasswordManagerResolver.resolve(
+                reference: source,
+                bitwardenSession: bwToken,
+                keepassMasterPassword: kpMaster
+            )
+        }.value
+    }
+
+    public func unlockPasswordManager(
+        provider: PasswordManagerProvider,
+        databasePath: String?,
+        masterPassword: String
+    ) async throws {
+        switch provider {
+        case .bitwarden:
+            let token = try await Task.detached(priority: .userInitiated) {
+                try PasswordManagerResolver.unlockBitwarden(masterPassword: masterPassword)
+            }.value
+            self.bitwardenSessionToken = token
+            log("Unlocked Bitwarden CLI session (stored in RAM only)")
+        case .keepassXC:
+            if let db = databasePath, !db.isEmpty {
+                self.keepassMasterPasswords[db] = masterPassword
+                log("Cached KeePassXC master password in RAM for current session")
+            }
+        default:
+            break
+        }
+    }
+
+    public func testPasswordManagerFetch(reference: PasswordManagerReference) async throws -> Int {
+        let bwToken = bitwardenSessionToken
+        let kpMaster = reference.databasePath.flatMap { keepassMasterPasswords[$0] }
+        let secret = try await Task.detached(priority: .userInitiated) {
+            try PasswordManagerResolver.resolve(
+                reference: reference,
+                bitwardenSession: bwToken,
+                keepassMasterPassword: kpMaster
+            )
+        }.value
+        return secret.count
+    }
+
+    public func searchPasswordManagerItems(
+        provider: PasswordManagerProvider,
+        query: String
+    ) async throws -> [PasswordManagerItemSummary] {
+        let bwToken = bitwardenSessionToken
+        return try await Task.detached(priority: .userInitiated) {
+            try PasswordManagerResolver.searchItems(
+                provider: provider,
+                query: query,
+                bitwardenSession: bwToken
+            )
+        }.value
+    }
+
     // MARK: - Connection Lifecycle (with SSH Host Key Verification)
 
     public func connect(profile: ConnectionProfile, secret: String, inNewTab: Bool? = nil, skipHostKeyCheck: Bool = false) async {
+        // Resolve dynamic secret from external password manager if configured
+        var resolvedSecret = secret
+        if let source = profile.passwordSource, source.provider != .localVault, resolvedSecret.isEmpty {
+            log("Fetching secret for \(profile.displayTitle) from \(source.provider.displayName)...")
+            do {
+                resolvedSecret = try await resolveSecret(for: profile, fallbackSecret: secret)
+            } catch let pmError as PasswordManagerError {
+                if case let .vaultLocked(provider, dbPath) = pmError {
+                    pendingVaultUnlockPrompt = PendingVaultUnlockPrompt(
+                        provider: provider,
+                        databasePath: dbPath
+                    ) { [weak self] in
+                        await self?.connect(profile: profile, secret: "", inNewTab: inNewTab, skipHostKeyCheck: skipHostKeyCheck)
+                    }
+                    return
+                }
+                errorMessage = pmError.localizedDescription
+                log("Password Manager error: \(pmError.localizedDescription)", level: "ERROR")
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+                log("Password Manager error: \(error.localizedDescription)", level: "ERROR")
+                return
+            }
+        }
+
         // Verify SSH host key fingerprint before authenticating
         if !skipHostKeyCheck && (profile.protocolType == .sftp || profile.protocolType == .scp) {
             let host = profile.host
@@ -455,7 +627,7 @@ public final class AppState {
                     pendingHostKeyPrompt = PendingHostKeyPrompt(
                         result: verification,
                         profile: profile,
-                        secret: secret,
+                        secret: resolvedSecret,
                         inNewTab: inNewTab
                     )
                     return
@@ -481,14 +653,14 @@ public final class AppState {
 
         let client = ClientFactory.makeClient(
             profile: profile,
-            credentials: ConnectionCredentials(secret: secret)
+            credentials: ConnectionCredentials(secret: resolvedSecret)
         )
 
         do {
             try await client.connect()
             targetTab.client = client
             targetTab.profile = profile
-            targetTab.activeSecret = secret
+            targetTab.activeSecret = resolvedSecret
             targetTab.remoteCapabilities = client.capabilities
             targetTab.isConnected = true
             targetTab.isConnecting = false
@@ -540,6 +712,8 @@ public final class AppState {
     }
 
     public func terminateAllSessionsSync() {
+        bitwardenSessionToken = nil
+        keepassMasterPasswords.removeAll()
         tftpServer.stop()
         isTFTPServerRunning = false
         for (_, task) in runningTasks {
@@ -1150,7 +1324,14 @@ public final class AppState {
         }
     }
 
-    // MARK: - Remote File Edit & Keep Remote Up to Date
+    // MARK: - Local & Remote File Open / Edit & Keep Remote Up to Date
+
+    public func openLocalFile(_ entry: FileEntry) {
+        guard !entry.isDirectory else { return }
+        let url = URL(fileURLWithPath: entry.path)
+        NSWorkspace.shared.open(url)
+        log("Opened local file '\(entry.name)'")
+    }
 
     public func editRemoteFile(_ entry: FileEntry) {
         let tab = activeTab

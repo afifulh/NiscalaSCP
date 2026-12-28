@@ -22,7 +22,7 @@ struct FilePaneView: View {
     let onActivate: () -> Void
     let onOpenDirectory: (FileEntry) -> Void
     let onTransferSelected: ([FileEntry]) -> Void
-    let onEditRemote: ((FileEntry) -> Void)?
+    let onOpenFile: ((FileEntry) -> Void)?
     let onNewFolder: () -> Void
     let onRename: (FileEntry) -> Void
     let onChmod: (FileEntry) -> Void
@@ -136,13 +136,13 @@ struct FilePaneView: View {
             .contextMenu(forSelectionType: String.self) { selectedIDs in
                 let targets = entries.filter { selectedIDs.contains($0.id) }
                 if !targets.isEmpty {
+                    if targets.count == 1, let first = targets.first, !first.isDirectory, let onOpenFile {
+                        Button(pane == .remote ? "Edit / Preview (Auto-Upload)" : "Open / Edit") {
+                            onOpenFile(first)
+                        }
+                    }
                     Button(pane == .local ? "Upload to Remote" : "Download to Local") {
                         onTransferSelected(targets)
-                    }
-                    if pane == .remote, targets.count == 1, let first = targets.first, !first.isDirectory, let onEditRemote {
-                        Button("Edit in Default Editor (Auto-Upload)") {
-                            onEditRemote(first)
-                        }
                     }
                     Divider()
                     if targets.count == 1, let first = targets.first {
@@ -179,8 +179,8 @@ struct FilePaneView: View {
                    let entry = entries.first(where: { $0.id == firstID }) {
                     if entry.isDirectory {
                         onOpenDirectory(entry)
-                    } else {
-                        onTransferSelected([entry])
+                    } else if let onOpenFile {
+                        onOpenFile(entry)
                     }
                 }
             }

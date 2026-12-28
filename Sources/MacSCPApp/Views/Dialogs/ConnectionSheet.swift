@@ -1,5 +1,7 @@
+import AppKit
 import MacSCPCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ConnectionSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -16,6 +18,19 @@ struct ConnectionSheet: View {
     @State private var port = 22
     @State private var username = ""
     @State private var secret = ""
+    @State private var rememberPassword = true
+    @State private var pmProvider: PasswordManagerProvider = .localVault
+    @State private var pmReference = ""
+    @State private var pmDatabasePath = ""
+    @State private var pmTestResult: String?
+    @State private var pmTestSucceeded = false
+    @State private var pmIsTesting = false
+    @State private var showPMBrowsePopover = false
+    @State private var pmBrowseQuery = ""
+    @State private var pmBrowseItems: [PasswordManagerItemSummary] = []
+    @State private var pmBrowseError: String?
+    @State private var pmIsBrowsing = false
+    @State private var localUnlockPrompt: PendingVaultUnlockPrompt?
     @State private var sshAuthKind = 0 // 0 = password, 1 = key, 2 = agent
     @State private var privateKeyPath = "~/.ssh/id_ed25519"
     @State private var ftpTLSMode: FTPTLSMode = .explicit
@@ -161,17 +176,38 @@ struct ConnectionSheet: View {
 
                 Divider()
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Button {
-                        let count = appState.importSSHConfig()
-                        importFeedback = count > 0
-                            ? "Imported \(count) host(s) into 'SSH Config'"
-                            : "No new hosts found in ~/.ssh/config"
-                    } label: {
-                        Label("Import ~/.ssh/config", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.async {
+                                appState.showImportSheet = true
+                            }
+                        } label: {
+                            Label("Import…", systemImage: "square.and.arrow.down")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .controlSize(.small)
+                        .help("Import from Termius, WinSCP, FileZilla, Cyberduck, SSH Config, CSV, or JSON")
+
+                        Menu {
+                            Button {
+                                exportProfilesAsJSON()
+                            } label: {
+                                Label("Export as JSON (.json)…", systemImage: "curlybraces")
+                            }
+                            Button {
+                                exportProfilesAsSSHConfig()
+                            } label: {
+                                Label("Export as SSH Config…", systemImage: "doc.text")
+                            }
+                        } label: {
+                            Label("Export", systemImage: "square.and.arrow.up")
+                        }
+                        .controlSize(.small)
+                        .disabled(appState.profiles.isEmpty)
+                        .help("Export saved sessions to JSON or OpenSSH Config")
                     }
-                    .controlSize(.small)
 
                     if let feedback = importFeedback {
                         Text(feedback)
@@ -241,6 +277,7 @@ struct ConnectionSheet: View {
                                     .frame(width: 72)
                             }
                             TextField("Username", text: $username)
+                                .textContentType(.username)
 
                             if protocolType == .sftp || protocolType == .scp {
                                 Picker("Authentication", selection: $sshAuthKind) {
@@ -251,13 +288,13 @@ struct ConnectionSheet: View {
                                 .pickerStyle(.segmented)
 
                                 if sshAuthKind == 0 {
-                                    SecureField("Password", text: $secret)
+                                    passwordSourceControls(fieldLabel: "Password")
                                 } else if sshAuthKind == 1 {
                                     TextField("Private Key Path", text: $privateKeyPath)
-                                    SecureField("Key Passphrase (optional)", text: $secret)
+                                    passwordSourceControls(fieldLabel: "Key Passphrase (optional)")
                                 }
                             } else if protocolType == .ftp || protocolType == .ftps {
-                                SecureField("Password (leave blank for anonymous)", text: $secret)
+                                passwordSourceControls(fieldLabel: "Password (leave blank for anonymous)")
                                 Picker("TLS Encryption", selection: $ftpTLSMode) {
                                     ForEach(FTPTLSMode.allCases, id: \.self) { mode in
                                         Text(mode.displayName).tag(mode)
@@ -265,7 +302,7 @@ struct ConnectionSheet: View {
                                 }
                                 Toggle("Allow self-signed / insecure TLS certificates", isOn: $allowInsecureCerts)
                             } else if protocolType == .webdav {
-                                SecureField("Password", text: $secret)
+                                passwordSourceControls(fieldLabel: "Password")
                                 Toggle("Use HTTPS", isOn: $useHTTPS)
                                 Toggle("Allow self-signed TLS certificates", isOn: $allowInsecureCerts)
                             }
@@ -288,7 +325,7 @@ struct ConnectionSheet: View {
 
                     Button("Save") {
                         let profile = buildProfile()
-                        appState.saveProfile(profile, secret: secret)
+                        appState.saveProfile(profile, secret: pmProvider == .localVault ? secret : nil)
                         selectedProfileID = profile.id
                     }
                     .disabled(!isFormValid)
@@ -296,7 +333,10 @@ struct ConnectionSheet: View {
                     if appState.isConnected {
                         Button("Connect in New Tab") {
                             let profile = buildProfile()
-                            let currentSecret = secret
+                            let currentSecret = pmProvider == .localVault ? secret : ""
+                            if pmProvider == .localVault, rememberPassword, selectedProfileID != nil, !currentSecret.isEmpty {
+                                appState.saveProfile(profile, secret: currentSecret)
+                            }
                             dismiss()
                             Task {
                                 await appState.connect(profile: profile, secret: currentSecret, inNewTab: true)
@@ -308,7 +348,10 @@ struct ConnectionSheet: View {
                     } else {
                         Button("Connect") {
                             let profile = buildProfile()
-                            let currentSecret = secret
+                            let currentSecret = pmProvider == .localVault ? secret : ""
+                            if pmProvider == .localVault, rememberPassword, selectedProfileID != nil, !currentSecret.isEmpty {
+                                appState.saveProfile(profile, secret: currentSecret)
+                            }
                             dismiss()
                             Task {
                                 await appState.connect(profile: profile, secret: currentSecret, inNewTab: false)
@@ -324,6 +367,9 @@ struct ConnectionSheet: View {
             .frame(minWidth: 450)
         }
         .frame(width: 750, height: 550)
+        .sheet(item: $localUnlockPrompt) { prompt in
+            VaultUnlockSheet(appState: appState, prompt: prompt)
+        }
     }
 
     private var isFormValid: Bool {
@@ -359,6 +405,14 @@ struct ConnectionSheet: View {
             )
         }
 
+        let builtPasswordSource: PasswordManagerReference? = pmProvider == .localVault
+            ? nil
+            : PasswordManagerReference(
+                provider: pmProvider,
+                reference: pmReference.trimmingCharacters(in: .whitespacesAndNewlines),
+                databasePath: pmProvider == .keepassXC ? pmDatabasePath.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            )
+
         return ConnectionProfile(
             id: selectedProfileID ?? UUID(),
             name: name,
@@ -372,7 +426,8 @@ struct ConnectionSheet: View {
             initialLocalPath: appState.localPath,
             ftpTLSMode: ftpTLSMode,
             useHTTPS: useHTTPS,
-            allowInsecureCerts: allowInsecureCerts
+            allowInsecureCerts: allowInsecureCerts,
+            passwordSource: builtPasswordSource
         )
     }
 
@@ -387,7 +442,19 @@ struct ConnectionSheet: View {
         ftpTLSMode = p.ftpTLSMode
         useHTTPS = p.useHTTPS
         allowInsecureCerts = p.allowInsecureCerts
-        secret = appState.loadSecret(for: p.id)
+        pmTestResult = nil
+
+        if let source = p.passwordSource, source.provider != .localVault {
+            pmProvider = source.provider
+            pmReference = source.reference
+            pmDatabasePath = source.databasePath ?? ""
+            secret = ""
+        } else {
+            pmProvider = .localVault
+            pmReference = ""
+            pmDatabasePath = ""
+            secret = appState.loadSecret(for: p.id)
+        }
 
         switch p.authMethod {
         case .password, .anonymous:
@@ -413,9 +480,234 @@ struct ConnectionSheet: View {
         port = protocolType.defaultPort
         username = ""
         secret = ""
+        pmProvider = .localVault
+        pmReference = ""
+        pmDatabasePath = ""
+        pmTestResult = nil
         initialRemotePath = "/"
         s3AccessKeyId = ""
         s3Bucket = ""
         s3Endpoint = ""
+    }
+
+    @ViewBuilder
+    private func passwordSourceControls(fieldLabel: String) -> some View {
+        Picker("Password Source", selection: $pmProvider) {
+            ForEach(PasswordManagerProvider.allCases) { provider in
+                Text(provider.displayName).tag(provider)
+            }
+        }
+        .onChange(of: pmProvider) { _, _ in
+            pmTestResult = nil
+        }
+
+        if pmProvider == .localVault {
+            SecureField(fieldLabel, text: $secret)
+                .textContentType(.password)
+            Toggle("Remember password in Encrypted Vault", isOn: $rememberPassword)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+        } else {
+            let status = PasswordManagerResolver.cliStatus(for: pmProvider)
+            HStack(spacing: 6) {
+                Image(systemName: status.isAvailable ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(status.isAvailable ? .green : .orange)
+                Text(status.hint)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            if pmProvider == .keepassXC {
+                HStack {
+                    TextField("KeePassXC .kdbx path", text: $pmDatabasePath)
+                    Button("Choose…") {
+                        let panel = NSOpenPanel()
+                        panel.title = "Select KeePassXC Database (.kdbx)"
+                        panel.canChooseFiles = true
+                        panel.canChooseDirectories = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            pmDatabasePath = url.path
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField(pmProvider.referencePlaceholder, text: $pmReference)
+
+                if pmProvider.supportsItemBrowse {
+                    Button("Browse…") {
+                        showPMBrowsePopover = true
+                        runPMBrowse()
+                    }
+                    .controlSize(.small)
+                    .disabled(!status.isAvailable)
+                    .popover(isPresented: $showPMBrowsePopover, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                TextField("Search \(pmProvider.displayName)…", text: $pmBrowseQuery)
+                                    .textFieldStyle(.roundedBorder)
+                                    .onSubmit { runPMBrowse() }
+                                Button("Search") { runPMBrowse() }
+                                    .controlSize(.small)
+                            }
+                            if pmIsBrowsing {
+                                ProgressView("Loading items…")
+                                    .frame(maxWidth: .infinity, minHeight: 100)
+                            } else if let pmBrowseError {
+                                Text(pmBrowseError)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else if pmBrowseItems.isEmpty {
+                                Text("No items found.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, minHeight: 80)
+                            } else {
+                                List(pmBrowseItems) { item in
+                                    Button {
+                                        pmReference = pmProvider == .onePassword ? item.id : item.name
+                                        if username.isEmpty && !item.username.isEmpty {
+                                            username = item.username
+                                        }
+                                        showPMBrowsePopover = false
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(item.name).font(.callout.weight(.medium))
+                                            if !item.subtitle.isEmpty {
+                                                Text(item.subtitle).font(.caption2).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .frame(height: 180)
+                            }
+                        }
+                        .padding(10)
+                        .frame(width: 320)
+                    }
+                }
+
+                Button {
+                    runPMTestFetch()
+                } label: {
+                    if pmIsTesting {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("Test")
+                    }
+                }
+                .controlSize(.small)
+                .disabled(pmReference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pmIsTesting)
+            }
+
+            if let pmTestResult {
+                Text(pmTestResult)
+                    .font(.caption2)
+                    .foregroundStyle(pmTestSucceeded ? .green : .red)
+            }
+        }
+    }
+
+    private func runPMTestFetch() {
+        let ref = PasswordManagerReference(
+            provider: pmProvider,
+            reference: pmReference.trimmingCharacters(in: .whitespacesAndNewlines),
+            databasePath: pmProvider == .keepassXC ? pmDatabasePath.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        )
+        pmIsTesting = true
+        pmTestResult = nil
+        Task {
+            do {
+                let length = try await appState.testPasswordManagerFetch(reference: ref)
+                pmTestSucceeded = true
+                pmTestResult = "✓ Secret retrieved (\(length) chars) — not stored on disk."
+            } catch let pmErr as PasswordManagerError {
+                if case let .vaultLocked(provider, dbPath) = pmErr {
+                    localUnlockPrompt = PendingVaultUnlockPrompt(
+                        provider: provider,
+                        databasePath: dbPath
+                    ) {
+                        localUnlockPrompt = nil
+                        runPMTestFetch()
+                    }
+                } else {
+                    pmTestSucceeded = false
+                    pmTestResult = pmErr.localizedDescription
+                }
+            } catch {
+                pmTestSucceeded = false
+                pmTestResult = error.localizedDescription
+            }
+            pmIsTesting = false
+        }
+    }
+
+    private func runPMBrowse() {
+        pmIsBrowsing = true
+        pmBrowseError = nil
+        let provider = pmProvider
+        let query = pmBrowseQuery
+        Task {
+            do {
+                pmBrowseItems = try await appState.searchPasswordManagerItems(provider: provider, query: query)
+            } catch let pmErr as PasswordManagerError {
+                if case let .vaultLocked(p, db) = pmErr {
+                    showPMBrowsePopover = false
+                    localUnlockPrompt = PendingVaultUnlockPrompt(
+                        provider: p,
+                        databasePath: db
+                    ) {
+                        localUnlockPrompt = nil
+                        showPMBrowsePopover = true
+                        runPMBrowse()
+                    }
+                } else {
+                    pmBrowseError = pmErr.localizedDescription
+                }
+            } catch {
+                pmBrowseError = error.localizedDescription
+            }
+            pmIsBrowsing = false
+        }
+    }
+
+    private func exportProfilesAsJSON() {
+        guard let data = appState.exportProfilesJSON() else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export Sessions (JSON)"
+        panel.nameFieldStringValue = "niscalascp-sessions.json"
+        panel.allowedContentTypes = [.json]
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try data.write(to: url, options: .atomic)
+                importFeedback = "Exported \(appState.profiles.count) session(s) to \(url.lastPathComponent)"
+            } catch {
+                importFeedback = "Export failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func exportProfilesAsSSHConfig() {
+        let sshText = appState.exportProfilesSSHConfig()
+        let panel = NSSavePanel()
+        panel.title = "Export Sessions (OpenSSH Config)"
+        panel.nameFieldStringValue = "niscalascp_ssh_config"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try sshText.write(to: url, atomically: true, encoding: .utf8)
+                let sshCount = appState.profiles.filter { $0.protocolType == .sftp || $0.protocolType == .scp }.count
+                importFeedback = "Exported \(sshCount) SSH/SFTP host(s) to \(url.lastPathComponent)"
+            } catch {
+                importFeedback = "Export failed: \(error.localizedDescription)"
+            }
+        }
     }
 }

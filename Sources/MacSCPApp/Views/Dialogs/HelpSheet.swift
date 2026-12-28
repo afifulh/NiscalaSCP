@@ -22,7 +22,8 @@ struct HelpSheet: View {
             icon: "bolt.fill",
             sections: [
                 ("Connecting to a Server", "Click the + button in the tab bar or press ⌘N to open Saved Sessions. Choose a protocol (SFTP, SCP, FTP/FTPS, WebDAV, S3, or TFTP), fill in your host details, and click Connect. Double-clicking any saved host connects immediately."),
-                ("Multi-Tab Sessions & Host Groups", "Press ⌘T to open a new host tab while keeping existing connections active. Organize servers into Host Groups (e.g. Production, Staging) and import existing hosts from ~/.ssh/config with one click."),
+                ("Multi-Tab Sessions & Host Groups", "Press ⌘T to open a new host tab while keeping existing connections active. Organize servers into Host Groups (e.g. Production, Staging), or click Import… (⌥⌘I) to migrate sessions from Termius, WinSCP, FileZilla, Cyberduck, OpenSSH, CSV, or JSON."),
+                ("Double-Click to Edit / Preview", "Double-clicking any Local file opens it in your default macOS app. Double-clicking any Remote file downloads it to a temp folder, opens it in your default editor/viewer, and automatically uploads changes on save."),
                 ("Breadcrumbs & Favorite Folders", "Click any folder segment in the path bar to jump up quickly, click the edit icon to type a path manually, or click the ★ star button to bookmark favorite folders per host.")
             ]
         ),
@@ -72,7 +73,7 @@ struct HelpSheet: View {
             title: "Keyboard Shortcuts",
             icon: "command",
             sections: [
-                ("Sessions & Navigation", "⌘N: New Connection   •   ⌘T: New Tab   •   ⌘W: Close Tab   •   ⌘1–⌘9: Switch Tabs   •   ⌘R: Refresh Active Pane   •   ⇧⌘.: Toggle Hidden Files"),
+                ("Sessions & Navigation", "⌘N: New Connection   •   ⌥⌘I: Import Sessions   •   ⌘T: New Tab   •   ⌘W: Close Tab   •   ⌘1–⌘9: Switch Tabs   •   ⌘R: Refresh Active Pane   •   ⇧⌘.: Toggle Hidden Files"),
                 ("File Operations & Search", "⌘F: Filter / Search Active Pane   •   ⇧⌘N: New Folder   •   F2: Rename   •   ⌘I: Permissions (chmod)   •   ⇧⌘I: Change Owner (chown)   •   ⌘Y: Quick Look Local File   •   ⌘⌫: Delete"),
                 ("Transfers, Sync & Terminal", "⌘U: Upload Selected   •   ⌘D: Download Selected   •   ⇧⌘S: Synchronize Directories   •   ⌥⌘U: Keep Remote Up to Date   •   ⌥⌘T: Open External Terminal.app   •   ⌘?: Open Help")
             ]
@@ -83,6 +84,8 @@ struct HelpSheet: View {
             icon: "lock.shield",
             sections: [
                 ("AES-256-GCM Encrypted Vault", "Saved passwords and secrets are encrypted locally with CryptoKit AES-256-GCM (0600 permissions) in ~/Library/Application Support/NiscalaSCP/vault.enc — no repetitive Keychain prompts after updates."),
+                ("External Password Managers", "Instead of storing passwords locally, pick a Password Source per host: Bitwarden / Vaultwarden (rbw or bw CLI with RAM-only unlock), 1Password (op CLI with Touch ID), KeePassXC (.kdbx), macOS Keychain, Unix pass, or any Custom Command. Native macOS AutoFill is also supported."),
+                ("Session Import & Export", "Import hosts with preview and duplicate detection from Termius (CSV / SSH Config / JSON), WinSCP (.ini), FileZilla (sitemanager.xml), Cyberduck (.duck), OpenSSH config, CSV, or NiscalaSCP JSON. Export your profiles to JSON or OpenSSH Config (without passwords)."),
                 ("SSH Host Key Verification", "First-time SSH connections display the server's SHA-256 fingerprint for approval and warn immediately if a known host key changes."),
                 ("Automatic GitHub Updates", "NiscalaSCP automatically checks GitHub Releases on launch (or manually via NiscalaSCP → Check for Updates…), verifies SHA-256 checksums, swaps the app bundle, and restarts automatically.")
             ]

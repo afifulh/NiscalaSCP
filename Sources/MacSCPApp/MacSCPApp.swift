@@ -76,6 +76,11 @@ struct NiscalaSCPApplication: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
+                Button("Import Sessions…") {
+                    appState.showImportSheet = true
+                }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+
                 Button("New Session Tab") {
                     appState.addNewTab(openConnectionSheet: true)
                 }

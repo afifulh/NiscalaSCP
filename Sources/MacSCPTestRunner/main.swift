@@ -457,6 +457,166 @@ record(runTest("VT100ScreenBuffer 2D cursor positioning & clear") {
     try assertEqual(buf.cursorCol, 0)
 })
 
+record(runTest("TermiusAndCSVImporter parses Termius CSV & JSON") {
+    let csv = """
+    Label,Groups,Hostname,Port,Username,Protocol
+    "Prod Web, EU",Production,10.0.1.10,2222,deploy,sftp
+    DB Primary,Database,10.0.2.20,22,postgres,scp
+    """
+    let csvItems = TermiusAndCSVImporter.parseCSV(contents: csv)
+    try assertEqual(csvItems.count, 2)
+    try assertEqual(csvItems[0].source, .termius)
+    try assertEqual(csvItems[0].profile.name, "Prod Web, EU")
+    try assertEqual(csvItems[0].profile.group, "Production")
+    try assertEqual(csvItems[0].profile.port, 2222)
+    try assertEqual(csvItems[1].profile.protocolType, .scp)
+
+    let termiusJSON = """
+    {
+      "groups": [{"id": "g1", "label": "Homelab"}],
+      "hosts": [{"label": "pve-01", "address": "192.168.1.10", "port": 22, "username": "root", "group_id": "g1"}]
+    }
+    """
+    let jsonItems = try TermiusAndCSVImporter.parseJSON(data: Data(termiusJSON.utf8))
+    try assertEqual(jsonItems.count, 1)
+    try assertEqual(jsonItems[0].profile.name, "pve-01")
+    try assertEqual(jsonItems[0].profile.group, "Homelab")
+    try assertEqual(jsonItems[0].profile.host, "192.168.1.10")
+})
+
+record(runTest("WinSCPImporter parses WinSCP.ini groups & protocols") {
+    let ini = """
+    [Sessions\\Default%20Settings]
+    HostName=ignored.local
+
+    [Sessions\\Prod%20Servers/Web01]
+    HostName=203.0.113.5
+    PortNumber=2200
+    UserName=ubuntu
+    FSProtocol=5
+    RemoteDirectory=%2Fvar%2Fwww
+
+    [Sessions\\LegacyFTP]
+    HostName=ftp.example.com
+    UserName=ftpuser
+    FSProtocol=6
+    FTPS=3
+    """
+    let items = WinSCPImporter.parse(contents: ini)
+    try assertEqual(items.count, 2)
+    try assertEqual(items[0].profile.group, "Prod Servers")
+    try assertEqual(items[0].profile.name, "Web01")
+    try assertEqual(items[0].profile.protocolType, .sftp)
+    try assertEqual(items[0].profile.port, 2200)
+    try assertEqual(items[0].profile.initialRemotePath, "/var/www")
+    try assertEqual(items[1].profile.protocolType, .ftp)
+    try assertEqual(items[1].profile.ftpTLSMode, .explicit)
+})
+
+record(runTest("FileZillaImporter parses nested folders & base64 Pass") {
+    let xml = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <FileZilla3>
+      <Servers>
+        <Folder expanded="1">Production
+          <Server>
+            <Host>sftp.prod.internal</Host>
+            <Port>22</Port>
+            <Protocol>1</Protocol>
+            <User>deploy</User>
+            <Pass encoding="base64">c2VjcmV0MTIz</Pass>
+            <Name>Prod SFTP</Name>
+            <RemoteDir>1 0 3 var 3 www</RemoteDir>
+          </Server>
+        </Folder>
+      </Servers>
+    </FileZilla3>
+    """
+    let items = FileZillaImporter.parse(data: Data(xml.utf8))
+    try assertEqual(items.count, 1)
+    try assertEqual(items[0].profile.group, "Production")
+    try assertEqual(items[0].profile.protocolType, .sftp)
+    try assertEqual(items[0].profile.initialRemotePath, "/var/www")
+    try assertEqual(items[0].secret, "secret123")
+})
+
+record(runTest("CyberduckImporter parses .duck plist bookmark") {
+    let plist = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+        <key>Protocol</key><string>sftp</string>
+        <key>Nickname</key><string>Duck Server</string>
+        <key>Hostname</key><string>duck.example.com</string>
+        <key>Port</key><string>2222</string>
+        <key>Username</key><string>alice</string>
+        <key>Path</key><string>/srv/app</string>
+        <key>Labels</key><array><string>Cloud</string></array>
+    </dict>
+    </plist>
+    """
+    let item = CyberduckImporter.parseBookmark(data: Data(plist.utf8))
+    try assertTrue(item != nil)
+    try assertEqual(item?.profile.name, "Duck Server")
+    try assertEqual(item?.profile.group, "Cloud")
+    try assertEqual(item?.profile.port, 2222)
+    try assertEqual(item?.profile.initialRemotePath, "/srv/app")
+})
+
+record(runTest("SSHConfigImporter # Group export & round-trip + JSON export") {
+    let profiles = [
+        ConnectionProfile(name: "web-01", group: "Production", protocolType: .sftp, host: "10.0.0.1", port: 2202, username: "deploy", authMethod: .privateKey(path: "~/.ssh/id_ed25519")),
+        ConnectionProfile(name: "ftp-box", group: "Legacy", protocolType: .ftp, host: "10.0.0.2", port: 21, username: "ftp")
+    ]
+    let exportedSSH = SessionImporter.exportProfilesToSSHConfig(profiles)
+    try assertTrue(exportedSSH.contains("# Group: Production"))
+    try assertTrue(exportedSSH.contains("Host web-01"))
+    try assertTrue(!exportedSSH.contains("ftp-box"), "Non-SSH profiles should not be in SSH config export")
+
+    let reparsed = SSHConfigImporter.parse(contents: exportedSSH)
+    try assertEqual(reparsed.count, 1)
+    try assertEqual(reparsed[0].group, "Production")
+    try assertEqual(reparsed[0].port, 2202)
+
+    let jsonData = try SessionImporter.exportProfilesToJSON(profiles)
+    let jsonRoundTrip = try TermiusAndCSVImporter.parseJSON(data: jsonData)
+    try assertEqual(jsonRoundTrip.count, 2)
+    try assertEqual(jsonRoundTrip[0].source, .niscalaJSON)
+})
+
+record(runTest("ConnectionProfile passwordSource Codable & backward compatibility") {
+    let ref = PasswordManagerReference(provider: .bitwarden, reference: "prod-web-01")
+    let p = ConnectionProfile(name: "Prod", protocolType: .sftp, host: "10.0.0.5", passwordSource: ref)
+    let data = try JSONEncoder().encode(p)
+    let decoded = try JSONDecoder().decode(ConnectionProfile.self, from: data)
+    try assertEqual(decoded.passwordSource, ref)
+})
+
+record(runTest("PasswordManagerResolver customCommand execution") {
+    let ref = PasswordManagerReference(provider: .customCommand, reference: "echo 's3cr3t-pass'")
+    let resolved = try PasswordManagerResolver.resolve(reference: ref)
+    try assertEqual(resolved, "s3cr3t-pass")
+})
+
+record(runTest("PasswordManagerResolver Bitwarden & 1Password JSON item parsing") {
+    let bwJSON = """
+    [{"id":"uuid-1","name":"prod-web","login":{"username":"deploy"}}]
+    """
+    let bwItems = PasswordManagerResolver.parseBitwardenItemsJSON(Data(bwJSON.utf8))
+    try assertEqual(bwItems.count, 1)
+    try assertEqual(bwItems[0].name, "prod-web")
+    try assertEqual(bwItems[0].username, "deploy")
+
+    let opJSON = """
+    [{"id":"item-1","title":"Staging DB","vault":{"name":"Engineering"}}]
+    """
+    let opItems = PasswordManagerResolver.parseOnePasswordItemsJSON(Data(opJSON.utf8))
+    try assertEqual(opItems.count, 1)
+    try assertEqual(opItems[0].id, "op://Engineering/Staging DB/password")
+    try assertEqual(opItems[0].subtitle, "Engineering")
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

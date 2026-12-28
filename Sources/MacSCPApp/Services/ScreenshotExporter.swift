@@ -75,7 +75,10 @@ enum ScreenshotExporter {
         // 5. In-App Help Center
         renderView(HelpSheet(), size: CGSize(width: 740, height: 530), colorScheme: .light, to: outDir.appendingPathComponent("help-center.png"))
 
-        print("Exported 5 screenshots to \(outDir.path)")
+        // 6. Session Importer Sheet
+        renderView(ImportSessionsSheet(appState: state), size: CGSize(width: 760, height: 570), colorScheme: .light, to: outDir.appendingPathComponent("import-sessions.png"))
+
+        print("Exported 6 screenshots to \(outDir.path)")
     }
 
     private static func renderView<V: View>(_ view: V, size: CGSize, colorScheme: ColorScheme, to url: URL) {

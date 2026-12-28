@@ -17,6 +17,7 @@ struct PathBarView: View {
 
     @State private var draftPath: String = ""
     @State private var isEditingPath = false
+    @State private var showFavoritesPopover = false
     @FocusState private var isTextFieldFocused: Bool
 
     private var isCurrentFavorited: Bool {
@@ -132,24 +133,8 @@ struct PathBarView: View {
             .help(isEditingPath ? "Go to Path" : "Edit Path Manually")
 
             if let onToggleFavorite, let onSelectFavorite {
-                Menu {
-                    Button {
-                        onToggleFavorite()
-                    } label: {
-                        Label(
-                            isCurrentFavorited ? "Remove '\(path)' from Favorites" : "Bookmark '\(path)'",
-                            systemImage: isCurrentFavorited ? "star.slash" : "star.fill"
-                        )
-                    }
-                    if !favorites.isEmpty {
-                        Divider()
-                        ForEach(favorites, id: \.self) { fav in
-                            Button(fav) {
-                                onActivate?()
-                                onSelectFavorite(fav)
-                            }
-                        }
-                    }
+                Button {
+                    showFavoritesPopover.toggle()
                 } label: {
                     Image(systemName: isCurrentFavorited ? "star.fill" : "star")
                         .font(.caption.weight(.semibold))
@@ -157,9 +142,64 @@ struct PathBarView: View {
                         .frame(width: 26, height: 26)
                         .background(MaterialTheme.surfaceContainerHigh, in: Circle())
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                .buttonStyle(.plain)
                 .help("Favorite Folders")
+                .popover(isPresented: $showFavoritesPopover, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            onToggleFavorite()
+                            showFavoritesPopover = false
+                        } label: {
+                            Label(
+                                isCurrentFavorited ? "Remove '\(path)'" : "Bookmark '\(path)'",
+                                systemImage: isCurrentFavorited ? "star.slash" : "star.fill"
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(MaterialTheme.primaryContainer.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+
+                        if !favorites.isEmpty {
+                            Divider()
+                            Text("Bookmarked Folders")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+
+                            ForEach(favorites, id: \.self) { fav in
+                                Button {
+                                    showFavoritesPopover = false
+                                    onActivate?()
+                                    onSelectFavorite(fav)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "folder.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(MaterialTheme.primary)
+                                        Text(fav)
+                                            .font(.callout)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 4)
+                            }
+                        } else {
+                            Text("No bookmarked folders yet for this host.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                        }
+                    }
+                    .padding(10)
+                    .frame(minWidth: 240, maxWidth: 340)
+                }
             }
 
             if let onNewFolder {

@@ -50,7 +50,7 @@ struct MainWindowView: View {
                             onActivate: { appState.activePane = .local },
                             onOpenDirectory: { appState.navigateLocal(to: $0.path) },
                             onTransferSelected: { appState.uploadLocalEntries($0) },
-                            onEditRemote: nil,
+                            onOpenFile: { appState.openLocalFile($0) },
                             onNewFolder: { appState.pendingNewFolderPane = .local },
                             onRename: { appState.pendingRenameItem = (.local, $0) },
                             onChmod: { appState.pendingChmodItem = (.local, $0) },
@@ -297,6 +297,9 @@ struct MainWindowView: View {
         .sheet(isPresented: $appState.showConnectionSheet) {
             ConnectionSheet(appState: appState)
         }
+        .sheet(isPresented: $appState.showImportSheet) {
+            ImportSessionsSheet(appState: appState)
+        }
         .sheet(isPresented: $appState.showSynchronizeSheet) {
             SynchronizeSheet(appState: appState)
         }
@@ -325,6 +328,9 @@ struct MainWindowView: View {
         }
         .sheet(item: $appState.pendingConflictPrompt) { prompt in
             ConflictSheet(prompt: prompt)
+        }
+        .sheet(item: $appState.pendingVaultUnlockPrompt) { prompt in
+            VaultUnlockSheet(appState: appState, prompt: prompt)
         }
         .sheet(isPresented: Binding(
             get: { appState.pendingNewFolderPane != nil },
@@ -491,7 +497,7 @@ struct MainWindowView: View {
                 Task { await appState.navigateRemote(to: entry.path) }
             },
             onTransferSelected: { appState.downloadRemoteEntries($0) },
-            onEditRemote: { appState.editRemoteFile($0) },
+            onOpenFile: { appState.editRemoteFile($0) },
             onNewFolder: { appState.pendingNewFolderPane = .remote },
             onRename: { appState.pendingRenameItem = (.remote, $0) },
             onChmod: { appState.pendingChmodItem = (.remote, $0) },

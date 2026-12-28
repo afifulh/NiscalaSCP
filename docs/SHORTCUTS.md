@@ -4,6 +4,7 @@
 | Shortcut | Action |
 | :--- | :--- |
 | `⌘N` | Open New Connection / Saved Sessions |
+| `⌥⌘I` | Import Sessions (Termius, WinSCP, FileZilla, Cyberduck, SSH Config, CSV, JSON) |
 | `⌘T` | Open New Session Tab |
 | `⌘W` | Close Active Tab (terminates SSH & PTY) |
 | `⌘1` – `⌘9` | Switch to Tab 1–9 |
