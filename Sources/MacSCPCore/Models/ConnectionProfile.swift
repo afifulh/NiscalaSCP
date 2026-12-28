@@ -100,6 +100,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var passwordSource: PasswordManagerReference?
     public var jumpHost: String
     public var sshTunnels: [SSHTunnelRule]
+    public var isNetworkDevice: Bool
+    public var allowLegacySSH: Bool
 
     public init(
         id: UUID = UUID(),
@@ -118,7 +120,9 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         favoriteRemotePaths: [String] = [],
         passwordSource: PasswordManagerReference? = nil,
         jumpHost: String = "",
-        sshTunnels: [SSHTunnelRule] = []
+        sshTunnels: [SSHTunnelRule] = [],
+        isNetworkDevice: Bool = false,
+        allowLegacySSH: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -137,12 +141,14 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.passwordSource = passwordSource
         self.jumpHost = jumpHost
         self.sshTunnels = sshTunnels
+        self.isNetworkDevice = isNetworkDevice
+        self.allowLegacySSH = allowLegacySSH
     }
 
     // Backward-compatible decoder so existing profiles.json without newer fields still load cleanly
     private enum CodingKeys: String, CodingKey {
         case id, name, group, protocolType, host, port, username, authMethod
-        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource, jumpHost, sshTunnels
+        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource, jumpHost, sshTunnels, isNetworkDevice, allowLegacySSH
     }
 
     public init(from decoder: Decoder) throws {
@@ -164,6 +170,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.passwordSource = try c.decodeIfPresent(PasswordManagerReference.self, forKey: .passwordSource)
         self.jumpHost = try c.decodeIfPresent(String.self, forKey: .jumpHost) ?? ""
         self.sshTunnels = try c.decodeIfPresent([SSHTunnelRule].self, forKey: .sshTunnels) ?? []
+        self.isNetworkDevice = try c.decodeIfPresent(Bool.self, forKey: .isNetworkDevice) ?? false
+        self.allowLegacySSH = try c.decodeIfPresent(Bool.self, forKey: .allowLegacySSH) ?? false
     }
 
     public var normalizedGroup: String {

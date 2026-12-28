@@ -795,10 +795,10 @@ public final class AppState {
 
             log("Connected to \(profile.displayTitle) (remote path: \(targetTab.remotePath))")
             await refreshRemote(for: targetTab)
-            if profile.protocolType == .sftp || profile.protocolType == .scp {
+            if profile.protocolType == .sftp || profile.protocolType == .scp || profile.protocolType == .ssh {
                 showBottomDrawer = true
                 bottomDrawerTab = .terminal
-                targetTab.terminal.startRemoteSSH(profile: profile, remotePath: targetTab.remotePath, secret: secret)
+                targetTab.terminal.startRemoteSSH(profile: profile, remotePath: targetTab.remotePath, secret: resolvedSecret)
             }
         } catch {
             targetTab.isConnecting = false
@@ -879,6 +879,20 @@ public final class AppState {
         tftpServer.stop()
         isTFTPServerRunning = false
         log("Built-in TFTP Server stopped.")
+    }
+
+    public func downloadDirectSCP(remotePath: String) {
+        let tab = activeTab
+        guard let client = tab.client, tab.isConnected else { return }
+        let cleaned = remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let fileName = URL(fileURLWithPath: cleaned).lastPathComponent
+        let safeFileName = fileName.isEmpty || fileName == "/" ? "scp-download.bin" : fileName
+        let localURL = URL(fileURLWithPath: localPath, isDirectory: true).appendingPathComponent(safeFileName)
+        let item = TransferItem(direction: .download, fileName: safeFileName, localURL: localURL, remotePath: cleaned)
+        transferContexts[item.id] = QueuedTransferContext(tabID: tab.id, client: client)
+        transferQueue.append(item)
+        scheduleQueueWorkers()
     }
 
     public func downloadTFTPByFilename(_ filename: String) {

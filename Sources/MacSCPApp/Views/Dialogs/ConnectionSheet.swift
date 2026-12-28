@@ -35,6 +35,8 @@ struct ConnectionSheet: View {
     @State private var privateKeyPath = "~/.ssh/id_ed25519"
     @State private var jumpHost = ""
     @State private var sshTunnels: [SSHTunnelRule] = []
+    @State private var isNetworkDevice = false
+    @State private var allowLegacySSH = false
     @State private var newTunnelDirection: TunnelDirection = .local
     @State private var newTunnelLocalPort = 5432
     @State private var newTunnelRemoteHost = "127.0.0.1"
@@ -285,7 +287,7 @@ struct ConnectionSheet: View {
                             TextField("Username", text: $username)
                                 .textContentType(.username)
 
-                            if protocolType == .sftp || protocolType == .scp {
+                            if protocolType == .sftp || protocolType == .scp || protocolType == .ssh {
                                 Picker("Authentication", selection: $sshAuthKind) {
                                     Text("Password").tag(0)
                                     Text("Private Key").tag(1)
@@ -319,8 +321,13 @@ struct ConnectionSheet: View {
                         TextField("Initial Remote Directory", text: $initialRemotePath)
                     }
 
-                    if protocolType == .sftp || protocolType == .scp {
-                        Section("SSH Jump Host & Port Forwarding") {
+                    if protocolType == .sftp || protocolType == .scp || protocolType == .ssh {
+                        Section("SSH Jump Host, Tunnels & Network Devices") {
+                            Toggle("Network Device / Switch Mode (interactive SSH, no POSIX ls/cd)", isOn: $isNetworkDevice)
+                                .toggleStyle(.checkbox)
+                            Toggle("Allow Legacy SSH Algorithms (ssh-rsa / SHA-1 KEX for older switches)", isOn: $allowLegacySSH)
+                                .toggleStyle(.checkbox)
+
                             TextField("Jump Host / Bastion (optional, e.g. user@bastion:22)", text: $jumpHost)
 
                             ForEach($sshTunnels) { $rule in
@@ -443,7 +450,7 @@ struct ConnectionSheet: View {
     private func buildProfile() -> ConnectionProfile {
         let auth: AuthMethod
         switch protocolType {
-        case .sftp, .scp:
+        case .sftp, .scp, .ssh:
             if sshAuthKind == 1 {
                 auth = .privateKey(path: privateKeyPath)
             } else if sshAuthKind == 2 {
@@ -490,7 +497,9 @@ struct ConnectionSheet: View {
             allowInsecureCerts: allowInsecureCerts,
             passwordSource: builtPasswordSource,
             jumpHost: jumpHost.trimmingCharacters(in: .whitespacesAndNewlines),
-            sshTunnels: sshTunnels
+            sshTunnels: sshTunnels,
+            isNetworkDevice: isNetworkDevice,
+            allowLegacySSH: allowLegacySSH
         )
     }
 
@@ -507,6 +516,8 @@ struct ConnectionSheet: View {
         allowInsecureCerts = p.allowInsecureCerts
         jumpHost = p.jumpHost
         sshTunnels = p.sshTunnels
+        isNetworkDevice = p.isNetworkDevice
+        allowLegacySSH = p.allowLegacySSH
         pmTestResult = nil
 
         if let source = p.passwordSource, source.provider != .localVault {
@@ -551,6 +562,8 @@ struct ConnectionSheet: View {
         pmTestResult = nil
         jumpHost = ""
         sshTunnels = []
+        isNetworkDevice = false
+        allowLegacySSH = false
         initialRemotePath = "/"
         s3AccessKeyId = ""
         s3Bucket = ""

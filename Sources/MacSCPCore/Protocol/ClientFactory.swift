@@ -10,6 +10,8 @@ public enum ClientFactory {
             return SFTPClient(profile: profile, credentials: credentials)
         case .scp:
             return SCPClient(profile: profile, credentials: credentials)
+        case .ssh:
+            return SSHOnlyClient(profile: profile)
         case .ftp, .ftps:
             return FTPClient(profile: profile, credentials: credentials)
         case .webdav:

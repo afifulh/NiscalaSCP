@@ -3,6 +3,7 @@ import Foundation
 public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable {
     case sftp
     case scp
+    case ssh
     case ftp
     case ftps
     case webdav
@@ -15,6 +16,7 @@ public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .sftp: return "SFTP"
         case .scp: return "SCP"
+        case .ssh: return "SSH Terminal"
         case .ftp: return "FTP"
         case .ftps: return "FTPS"
         case .webdav: return "WebDAV"
@@ -25,7 +27,7 @@ public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable 
 
     public var defaultPort: Int {
         switch self {
-        case .sftp, .scp: return 22
+        case .sftp, .scp, .ssh: return 22
         case .ftp: return 21
         case .ftps: return 990
         case .webdav: return 443
@@ -38,6 +40,7 @@ public enum ProtocolType: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .sftp: return "green"
         case .scp: return "teal"
+        case .ssh: return "indigo"
         case .ftp: return "orange"
         case .ftps: return "blue"
         case .webdav: return "purple"

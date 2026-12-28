@@ -45,7 +45,7 @@ public final class RemoteSessionTab: Identifiable {
 
     public var canOpenSSHTerminal: Bool {
         guard isConnected, let proto = profile?.protocolType else { return false }
-        return proto == .sftp || proto == .scp
+        return proto == .sftp || proto == .scp || proto == .ssh
     }
 
     public var selectedRemoteEntries: [FileEntry] {

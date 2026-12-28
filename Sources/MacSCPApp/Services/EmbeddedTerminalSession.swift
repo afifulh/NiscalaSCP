@@ -50,7 +50,7 @@ public final class EmbeddedTerminalSession: Identifiable {
     }
 
     public func startRemoteSSH(profile: ConnectionProfile, remotePath: String, secret: String = "") {
-        guard profile.protocolType == .sftp || profile.protocolType == .scp else {
+        guard profile.protocolType == .sftp || profile.protocolType == .scp || profile.protocolType == .ssh else {
             return
         }
         stop()
@@ -70,6 +70,13 @@ public final class EmbeddedTerminalSession: Identifiable {
             "-tt",
             "-o", "StrictHostKeyChecking=accept-new"
         ]
+        if profile.allowLegacySSH {
+            args += [
+                "-o", "HostKeyAlgorithms=+ssh-rsa",
+                "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa",
+                "-o", "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1"
+            ]
+        }
         if profile.port != 22 {
             args += ["-p", "\(profile.port)"]
         }
@@ -87,9 +94,13 @@ public final class EmbeddedTerminalSession: Identifiable {
         }
         args.append(target)
 
+        // Network switches (HPE/Aruba, Cisco IOS, MikroTik, FortiGate) reject SSH `exec` requests.
+        // Only send `cd <dir>; exec $SHELL -l` for standard SFTP servers with a non-root path.
         let normalized = PathUtilities.normalizeRemotePath(remotePath)
-        let quotedDir = PathUtilities.posixShellQuote(normalized)
-        args.append("cd \(quotedDir) 2>/dev/null; exec $SHELL -l")
+        if !profile.isNetworkDevice && profile.protocolType == .sftp && normalized != "/" {
+            let quotedDir = PathUtilities.posixShellQuote(normalized)
+            args.append("cd \(quotedDir) 2>/dev/null; exec $SHELL -l")
+        }
 
         spawnPTY(executable: "/usr/bin/ssh", arguments: args, workingDirectory: NSHomeDirectory())
     }

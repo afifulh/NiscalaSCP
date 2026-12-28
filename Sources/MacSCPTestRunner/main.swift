@@ -654,6 +654,17 @@ record(runTest("LineDiffEngine computes added, removed & modified rows") {
     try assertTrue(same.isIdentical)
 })
 
+record(runTest("Network Device / Switch flags & SSH Terminal protocol") {
+    let sw = ConnectionProfile(name: "Aruba Core", protocolType: .ssh, host: "10.10.101.10", username: "admin", isNetworkDevice: true, allowLegacySSH: true)
+    let data = try JSONEncoder().encode(sw)
+    let decoded = try JSONDecoder().decode(ConnectionProfile.self, from: data)
+    try assertEqual(decoded.protocolType, .ssh)
+    try assertTrue(decoded.isNetworkDevice)
+    try assertTrue(decoded.allowLegacySSH)
+    let client = ClientFactory.makeClient(profile: decoded, credentials: ConnectionCredentials())
+    try assertTrue(client is SSHOnlyClient)
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

@@ -4,6 +4,7 @@ import SwiftUI
 struct MainWindowView: View {
     @Bindable var appState: AppState
     @State private var tftpGetFilename = ""
+    @State private var directSCPPath = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -128,21 +129,28 @@ struct MainWindowView: View {
                             if appState.activeProfile?.protocolType == .tftp {
                                 tftpGetBar
                                 Divider()
-                            }
-                            if appState.showRemoteFilter {
-                                paneFilterBar(
-                                    text: $appState.remoteFilterText,
-                                    recursive: $appState.remoteRecursiveSearch,
-                                    onSearchSubmit: { Task { await appState.runRemoteRecursiveSearch() } }
-                                ) {
-                                    appState.showRemoteFilter = false
-                                    appState.remoteFilterText = ""
-                                    appState.remoteRecursiveSearch = false
-                                    appState.remoteRecursiveResults = []
-                                }
+                            } else if appState.activeProfile?.protocolType == .scp && (appState.activeProfile?.isNetworkDevice == true || appState.remoteEntries.isEmpty) {
+                                directSCPBar
                                 Divider()
                             }
-                            remoteConnectedPane
+                            if appState.activeProfile?.protocolType == .ssh {
+                                sshTerminalOnlyPlaceholder
+                            } else {
+                                if appState.showRemoteFilter {
+                                    paneFilterBar(
+                                        text: $appState.remoteFilterText,
+                                        recursive: $appState.remoteRecursiveSearch,
+                                        onSearchSubmit: { Task { await appState.runRemoteRecursiveSearch() } }
+                                    ) {
+                                        appState.showRemoteFilter = false
+                                        appState.remoteFilterText = ""
+                                        appState.remoteRecursiveSearch = false
+                                        appState.remoteRecursiveResults = []
+                                    }
+                                    Divider()
+                                }
+                                remoteConnectedPane
+                            }
                         } else {
                             remoteDisconnectedPlaceholder
                         }
@@ -466,6 +474,62 @@ struct MainWindowView: View {
         guard !name.isEmpty else { return }
         appState.downloadTFTPByFilename(name)
         tftpGetFilename = ""
+    }
+
+    private var directSCPBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "network")
+                .font(.caption)
+                .foregroundStyle(MaterialTheme.primary)
+            TextField("Direct SCP path (e.g. /cfg/running-config or /os/primary)…", text: $directSCPPath)
+                .textFieldStyle(.plain)
+                .font(.callout)
+                .onSubmit {
+                    triggerDirectSCPGet()
+                }
+            Button("GET") {
+                triggerDirectSCPGet()
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+            .disabled(directSCPPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(MaterialTheme.primaryContainer.opacity(0.45))
+    }
+
+    private func triggerDirectSCPGet() {
+        let path = directSCPPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return }
+        appState.downloadDirectSCP(remotePath: path)
+        directSCPPath = ""
+    }
+
+    private var sshTerminalOnlyPlaceholder: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(MaterialTheme.primaryContainer)
+                    .frame(width: 64, height: 64)
+                Image(systemName: "apple.terminal")
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(MaterialTheme.onPrimaryContainer)
+            }
+            Text("Interactive SSH Terminal Active")
+                .font(.title3.weight(.semibold))
+            Text("Use the terminal pane below to manage \(appState.activeProfile?.displayTitle ?? "this device").")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Button {
+                appState.reconnectEmbeddedSSHTerminal()
+            } label: {
+                Label("Reconnect SSH Terminal", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func paneFilterBar(

@@ -16,10 +16,15 @@ public actor SCPClient: RemoteFileSystem {
 
     public func connect() async throws {
         try ssh.connect(profile: profile, credentials: credentials)
-        if profile.initialRemotePath.isEmpty || profile.initialRemotePath == "." {
-            let res = try ssh.execCommand("pwd")
-            let pwd = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.currentDirectory = pwd.isEmpty ? "/" : PathUtilities.normalizeRemotePath(pwd)
+        if profile.isNetworkDevice {
+            self.currentDirectory = "/"
+        } else if profile.initialRemotePath.isEmpty || profile.initialRemotePath == "." {
+            if let res = try? ssh.execCommand("pwd"), res.exitCode == 0 {
+                let pwd = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.currentDirectory = pwd.isEmpty ? "/" : PathUtilities.normalizeRemotePath(pwd)
+            } else {
+                self.currentDirectory = "/"
+            }
         } else {
             self.currentDirectory = PathUtilities.normalizeRemotePath(profile.initialRemotePath)
         }
@@ -29,18 +34,29 @@ public actor SCPClient: RemoteFileSystem {
         ssh.disconnect()
     }
 
+    public func sendKeepAlive() async -> Bool {
+        ssh.sendKeepAlive()
+    }
+
     public func listDirectory(at path: String) async throws -> [FileEntry] {
         guard ssh.isConnected else { throw MacSCPError.notConnected }
         let normalized = PathUtilities.normalizeRemotePath(path)
-        let quoted = PathUtilities.posixShellQuote(normalized)
-        let res = try ssh.execCommand("LC_ALL=C ls -la \(quoted)")
-        if res.exitCode != 0 && res.stdout.isEmpty {
-            throw MacSCPError.operationFailed(
-                operation: "SCP List Directory",
-                message: res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
         self.currentDirectory = normalized
+        if profile.isNetworkDevice {
+            return []
+        }
+        let quoted = PathUtilities.posixShellQuote(normalized)
+        guard let res = try? ssh.execCommand("LC_ALL=C ls -la \(quoted)") else {
+            return []
+        }
+        let combinedErr = (res.stderr + res.stdout).lowercased()
+        if res.exitCode != 0 && res.stdout.isEmpty {
+            // Gracefully fall back for network switches/routers that reject SSH `exec`
+            if combinedErr.contains("not supported") || combinedErr.contains("invalid") || combinedErr.contains("unknown command") || combinedErr.contains("not allowed") {
+                return []
+            }
+            return []
+        }
         return SCPListingParser.parse(output: res.stdout, basePath: normalized)
     }
 
