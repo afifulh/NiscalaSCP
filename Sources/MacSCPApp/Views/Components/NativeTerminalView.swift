@@ -7,6 +7,7 @@ struct NativeTerminalView: NSViewRepresentable {
     let sessionVersion: Int
     var fontSize: CGFloat = 12.5
     var useControlHBackspace: Bool = false
+    var autoFocus: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(session: session)
@@ -37,6 +38,12 @@ struct NativeTerminalView: NSViewRepresentable {
         textView.setTerminalFontSize(fontSize)
         textView.useControlHBackspace = useControlHBackspace
         context.coordinator.bind(to: session, version: sessionVersion)
+        if autoFocus {
+            DispatchQueue.main.async { [weak textView] in
+                textView?.window?.makeFirstResponder(textView)
+                textView?.refreshGridSize()
+            }
+        }
         return scrollView
     }
 
@@ -45,8 +52,15 @@ struct NativeTerminalView: NSViewRepresentable {
             tv.setTerminalFontSize(fontSize)
             tv.useControlHBackspace = useControlHBackspace
         }
-        if context.coordinator.currentSessionID != session.id || context.coordinator.lastSessionVersion != sessionVersion {
+        let sessionChanged = context.coordinator.currentSessionID != session.id || context.coordinator.lastSessionVersion != sessionVersion
+        if sessionChanged {
             context.coordinator.bind(to: session, version: sessionVersion)
+        }
+        if autoFocus && sessionChanged, let tv = context.coordinator.textView {
+            DispatchQueue.main.async { [weak tv] in
+                tv?.window?.makeFirstResponder(tv)
+                tv?.refreshGridSize()
+            }
         }
     }
 
@@ -284,6 +298,10 @@ final class TerminalNSTextView: NSTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        reportGridSize()
+    }
+
+    func refreshGridSize() {
         reportGridSize()
     }
 

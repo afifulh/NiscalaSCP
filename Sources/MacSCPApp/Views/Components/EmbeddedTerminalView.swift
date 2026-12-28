@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EmbeddedTerminalView: View {
     @Bindable var appState: AppState
+    var isFullWindowSSH: Bool = false
     @State private var showSnippetsPopover = false
     @State private var newSnippetTitle = ""
     @State private var newSnippetCommand = ""
@@ -17,6 +18,26 @@ struct EmbeddedTerminalView: View {
                 Text(appState.terminal.sessionLabel)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.white.opacity(0.85))
+
+                if isFullWindowSSH, let profile = appState.activeProfile {
+                    if !profile.jumpHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("via \(profile.jumpHost)")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.1), in: Capsule())
+                            .foregroundStyle(Color.white.opacity(0.75))
+                    }
+                    let enabledTunnels = profile.sshTunnels.filter(\.enabled).count
+                    if enabledTunnels > 0 {
+                        Text("\(enabledTunnels) tunnel\(enabledTunnels == 1 ? "" : "s")")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.22), in: Capsule())
+                            .foregroundStyle(Color.green)
+                    }
+                }
 
                 Spacer()
 
@@ -129,7 +150,7 @@ struct EmbeddedTerminalView: View {
                 }
                 .background(Color.white.opacity(0.08), in: Capsule())
 
-                if appState.canOpenSSHTerminal {
+                if !isFullWindowSSH && appState.canOpenSSHTerminal {
                     Button {
                         appState.autoFollowRemoteDir.toggle()
                     } label: {
@@ -147,28 +168,30 @@ struct EmbeddedTerminalView: View {
                     .help("Automatically cd terminal when navigating Remote folders")
                 }
 
-                Button {
-                    if appState.canOpenSSHTerminal && appState.terminal.sessionLabel.hasPrefix("SSH:") {
-                        appState.terminal.changeDirectory(appState.remotePath)
-                    } else {
-                        appState.terminal.changeDirectory(appState.localPath)
+                if !isFullWindowSSH {
+                    Button {
+                        if appState.canOpenSSHTerminal && appState.terminal.sessionLabel.hasPrefix("SSH:") {
+                            appState.terminal.changeDirectory(appState.remotePath)
+                        } else {
+                            appState.terminal.changeDirectory(appState.localPath)
+                        }
+                    } label: {
+                        Label("Sync Path", systemImage: "folder")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.08), in: Capsule())
                     }
-                } label: {
-                    Label("Sync Path", systemImage: "folder")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .help("Change terminal directory to active pane path")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.white.opacity(0.85))
-                .help("Change terminal directory to active pane path")
 
                 if appState.canOpenSSHTerminal {
                     Button {
                         appState.reconnectEmbeddedSSHTerminal()
                     } label: {
-                        Label("SSH", systemImage: "network")
+                        Label(isFullWindowSSH ? "Reconnect" : "SSH", systemImage: isFullWindowSSH ? "arrow.clockwise" : "network")
                             .font(.caption.weight(.medium))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -176,21 +199,23 @@ struct EmbeddedTerminalView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color(red: 0.54, green: 0.71, blue: 0.98))
-                    .help("Connect embedded terminal to remote SSH")
+                    .help(isFullWindowSSH ? "Reconnect SSH Terminal" : "Connect embedded terminal to remote SSH")
                 }
 
-                Button {
-                    appState.terminal.startLocalShell(directory: appState.localPath)
-                } label: {
-                    Label("Local", systemImage: "laptopcomputer")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                if !isFullWindowSSH {
+                    Button {
+                        appState.terminal.startLocalShell(directory: appState.localPath)
+                    } label: {
+                        Label("Local", systemImage: "laptopcomputer")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .help("Restart local shell")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.white.opacity(0.85))
-                .help("Restart local shell")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -206,7 +231,8 @@ struct EmbeddedTerminalView: View {
                 fontSize: appState.terminalFontSize,
                 useControlHBackspace: appState.activeProfile?.isNetworkDevice == true
                     || appState.activeProfile?.protocolType == .ssh
-                    || appState.activeProfile?.protocolType == .scp
+                    || appState.activeProfile?.protocolType == .scp,
+                autoFocus: isFullWindowSSH
             )
             .background(MaterialTheme.terminalBackground)
         }

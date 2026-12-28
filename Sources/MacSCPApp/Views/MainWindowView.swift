@@ -6,11 +6,26 @@ struct MainWindowView: View {
     @State private var tftpGetFilename = ""
     @State private var directSCPPath = ""
 
+    private var isFullScreenSSHTab: Bool {
+        appState.isConnected && appState.activeProfile?.protocolType == .ssh
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             SessionTabBar(appState: appState)
 
-            VSplitView {
+            if isFullScreenSSHTab {
+                EmbeddedTerminalView(appState: appState, isFullWindowSSH: true)
+                    .clipShape(RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius)
+                            .stroke(MaterialTheme.outlineVariant, lineWidth: 1)
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VSplitView {
                 HSplitView {
                     // Left Pane Card: Local macOS Filesystem
                     VStack(spacing: 0) {
@@ -133,24 +148,20 @@ struct MainWindowView: View {
                                 directSCPBar
                                 Divider()
                             }
-                            if appState.activeProfile?.protocolType == .ssh {
-                                sshTerminalOnlyPlaceholder
-                            } else {
-                                if appState.showRemoteFilter {
-                                    paneFilterBar(
-                                        text: $appState.remoteFilterText,
-                                        recursive: $appState.remoteRecursiveSearch,
-                                        onSearchSubmit: { Task { await appState.runRemoteRecursiveSearch() } }
-                                    ) {
-                                        appState.showRemoteFilter = false
-                                        appState.remoteFilterText = ""
-                                        appState.remoteRecursiveSearch = false
-                                        appState.remoteRecursiveResults = []
-                                    }
-                                    Divider()
+                            if appState.showRemoteFilter {
+                                paneFilterBar(
+                                    text: $appState.remoteFilterText,
+                                    recursive: $appState.remoteRecursiveSearch,
+                                    onSearchSubmit: { Task { await appState.runRemoteRecursiveSearch() } }
+                                ) {
+                                    appState.showRemoteFilter = false
+                                    appState.remoteFilterText = ""
+                                    appState.remoteRecursiveSearch = false
+                                    appState.remoteRecursiveResults = []
                                 }
-                                remoteConnectedPane
+                                Divider()
                             }
+                            remoteConnectedPane
                         } else {
                             remoteDisconnectedPlaceholder
                         }
@@ -178,8 +189,11 @@ struct MainWindowView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
+            }
 
-            TransferStatusBar(appState: appState)
+            if !isFullScreenSSHTab {
+                TransferStatusBar(appState: appState)
+            }
         }
         .background(MaterialTheme.surfaceBackground)
         .tint(MaterialTheme.primary)
@@ -203,23 +217,25 @@ struct MainWindowView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    appState.uploadLocalEntries(appState.selectedLocalEntries)
-                } label: {
-                    Label("Upload", systemImage: "arrow.up.circle")
-                }
-                .disabled(!appState.isConnected || appState.selectedLocalEntries.isEmpty)
-                .help("Upload selected local items to remote (⌘U)")
+                if !isFullScreenSSHTab {
+                    Button {
+                        appState.uploadLocalEntries(appState.selectedLocalEntries)
+                    } label: {
+                        Label("Upload", systemImage: "arrow.up.circle")
+                    }
+                    .disabled(!appState.isConnected || appState.selectedLocalEntries.isEmpty)
+                    .help("Upload selected local items to remote (⌘U)")
 
-                Button {
-                    appState.downloadRemoteEntries(appState.selectedRemoteEntries)
-                } label: {
-                    Label("Download", systemImage: "arrow.down.circle")
-                }
-                .disabled(!appState.isConnected || appState.selectedRemoteEntries.isEmpty)
-                .help("Download selected remote items to local (⌘D)")
+                    Button {
+                        appState.downloadRemoteEntries(appState.selectedRemoteEntries)
+                    } label: {
+                        Label("Download", systemImage: "arrow.down.circle")
+                    }
+                    .disabled(!appState.isConnected || appState.selectedRemoteEntries.isEmpty)
+                    .help("Download selected remote items to local (⌘D)")
 
-                Divider()
+                    Divider()
+                }
 
                 Button {
                     appState.showTFTPServerSheet = true
@@ -228,45 +244,47 @@ struct MainWindowView: View {
                 }
                 .help(appState.isTFTPServerRunning ? "TFTP Server Running (UDP :\(String(appState.tftpBoundPort)))" : "Open Built-in TFTP Server")
 
-                Button {
-                    appState.showSynchronizeSheet = true
-                } label: {
-                    Label("Synchronize", systemImage: "arrow.left.arrow.right.circle")
-                }
-                .disabled(!appState.isConnected)
-                .help("Synchronize Local & Remote Directories with Preview")
+                if !isFullScreenSSHTab {
+                    Button {
+                        appState.showSynchronizeSheet = true
+                    } label: {
+                        Label("Synchronize", systemImage: "arrow.left.arrow.right.circle")
+                    }
+                    .disabled(!appState.isConnected)
+                    .help("Synchronize Local & Remote Directories with Preview")
 
-                Button {
-                    appState.toggleKeepRemoteUpToDate()
-                } label: {
-                    Label("Keep Remote Up to Date", systemImage: appState.isSyncWatching ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
-                }
-                .disabled(!appState.isConnected)
-                .help("Auto-upload local folder changes to remote (⌥⌘U)")
+                    Button {
+                        appState.toggleKeepRemoteUpToDate()
+                    } label: {
+                        Label("Keep Remote Up to Date", systemImage: appState.isSyncWatching ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(!appState.isConnected)
+                    .help("Auto-upload local folder changes to remote (⌥⌘U)")
 
-                Button {
-                    appState.openSSHTerminal()
-                } label: {
-                    Label("Terminal", systemImage: "apple.terminal")
-                }
-                .disabled(!appState.canOpenSSHTerminal)
-                .help("Open SSH Terminal in current remote directory")
+                    Button {
+                        appState.openSSHTerminal()
+                    } label: {
+                        Label("Terminal", systemImage: "apple.terminal")
+                    }
+                    .disabled(!appState.canOpenSSHTerminal)
+                    .help("Open SSH Terminal in current remote directory")
 
-                Button {
-                    appState.pendingNewFolderPane = appState.activePane
-                } label: {
-                    Label("New Folder", systemImage: "folder.badge.plus")
-                }
-                .disabled(appState.activePane == .remote && !appState.isConnected)
-                .help("New Folder in active pane (⇧⌘N)")
+                    Button {
+                        appState.pendingNewFolderPane = appState.activePane
+                    } label: {
+                        Label("New Folder", systemImage: "folder.badge.plus")
+                    }
+                    .disabled(appState.activePane == .remote && !appState.isConnected)
+                    .help("New Folder in active pane (⇧⌘N)")
 
-                Toggle(isOn: $appState.showHiddenFiles) {
-                    Label("Hidden Files", systemImage: "eye")
-                }
-                .help("Toggle hidden files (⇧⌘.)")
-                .onChange(of: appState.showHiddenFiles) { _, _ in
-                    appState.refreshLocal()
-                    Task { await appState.refreshRemote() }
+                    Toggle(isOn: $appState.showHiddenFiles) {
+                        Label("Hidden Files", systemImage: "eye")
+                    }
+                    .help("Toggle hidden files (⇧⌘.)")
+                    .onChange(of: appState.showHiddenFiles) { _, _ in
+                        appState.refreshLocal()
+                        Task { await appState.refreshRemote() }
+                    }
                 }
 
                 if case .updateAvailable(let ver) = appState.updater.state {
@@ -525,32 +543,6 @@ struct MainWindowView: View {
         guard !path.isEmpty else { return }
         appState.downloadDirectSCP(remotePath: path)
         directSCPPath = ""
-    }
-
-    private var sshTerminalOnlyPlaceholder: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(MaterialTheme.primaryContainer)
-                    .frame(width: 64, height: 64)
-                Image(systemName: "apple.terminal")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(MaterialTheme.onPrimaryContainer)
-            }
-            Text("Interactive SSH Terminal Active")
-                .font(.title3.weight(.semibold))
-            Text("Use the terminal pane below to manage \(appState.activeProfile?.displayTitle ?? "this device").")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Button {
-                appState.reconnectEmbeddedSSHTerminal()
-            } label: {
-                Label("Reconnect SSH Terminal", systemImage: "arrow.clockwise")
-                    .font(.subheadline.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func paneFilterBar(
