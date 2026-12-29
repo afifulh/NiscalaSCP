@@ -75,7 +75,11 @@ public final class EmbeddedTerminalSession: Identifiable {
         var args: [String] = [
             "/usr/bin/ssh",
             "-tt",
-            "-o", "StrictHostKeyChecking=accept-new"
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "TCPKeepAlive=yes",
+            "-o", "ServerAliveInterval=5",
+            "-o", "ServerAliveCountMax=2",
+            "-o", "ConnectTimeout=10"
         ]
         if profile.allowLegacySSH {
             args += [

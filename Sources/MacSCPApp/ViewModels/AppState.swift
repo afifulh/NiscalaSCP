@@ -885,10 +885,31 @@ public final class AppState {
 
     // MARK: - Connection Lifecycle (with SSH Host Key Verification)
 
+    public func presentError(_ message: String) {
+        // Avoid stacking/re-presenting repeated alerts while one is already displayed.
+        if errorMessage == message { return }
+        errorMessage = message
+    }
+
     public func connect(profile: ConnectionProfile, secret: String, inNewTab: Bool? = nil, skipHostKeyCheck: Bool = false) async {
+        // Prevent duplicate concurrent connects to the same host (e.g. impatient double-clicks).
+        guard connectingProfileID != profile.id else { return }
+        connectingProfileID = profile.id
+        connectingStatusMessage = "Connecting to \(profile.displayTitle) (\(profile.protocolType.displayName))…"
+
+        // Clear connecting state on early exits (PM error, host-key prompt, etc.)
+        var handedOffToTab = false
+        defer {
+            if !handedOffToTab {
+                connectingProfileID = nil
+                connectingStatusMessage = nil
+            }
+        }
+
         // Resolve dynamic secret from external password manager if configured
         var resolvedSecret = secret
         if let source = profile.passwordSource, source.provider != .localVault, resolvedSecret.isEmpty {
+            connectingStatusMessage = "Fetching credentials for \(profile.displayTitle) from \(source.provider.displayName)…"
             log("Fetching secret for \(profile.displayTitle) from \(source.provider.displayName)...")
             do {
                 resolvedSecret = try await resolveSecret(for: profile, fallbackSecret: secret)
@@ -902,11 +923,11 @@ public final class AppState {
                     }
                     return
                 }
-                errorMessage = pmError.localizedDescription
+                presentError(pmError.localizedDescription)
                 log("Password Manager error: \(pmError.localizedDescription)", level: "ERROR")
                 return
             } catch {
-                errorMessage = error.localizedDescription
+                presentError(error.localizedDescription)
                 log("Password Manager error: \(error.localizedDescription)", level: "ERROR")
                 return
             }
@@ -914,6 +935,7 @@ public final class AppState {
 
         // Verify SSH host key fingerprint before authenticating
         if !skipHostKeyCheck && (profile.protocolType == .sftp || profile.protocolType == .scp) {
+            connectingStatusMessage = "Verifying host key for \(profile.host)…"
             let host = profile.host
             let port = profile.port
             do {
@@ -949,6 +971,7 @@ public final class AppState {
             await targetTab.disconnect(restartLocalTerminalAt: nil)
         }
 
+        handedOffToTab = true
         targetTab.profile = profile
         targetTab.isConnecting = true
         connectingProfileID = profile.id
@@ -999,9 +1022,21 @@ public final class AppState {
             targetTab.isConnecting = false
             targetTab.isConnected = false
             targetTab.client = nil
+            targetTab.profile = nil
+            targetTab.activeSecret = ""
+            targetTab.remoteCapabilities = []
+            targetTab.remotePath = "/"
             connectingProfileID = nil
             connectingStatusMessage = nil
-            self.errorMessage = error.localizedDescription
+            if shouldOpenNewTab && tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == targetTab.id }) {
+                targetTab.terminateImmediately()
+                tabs.remove(at: idx)
+                if activeTabID == targetTab.id {
+                    activeTabID = tabs[min(idx, tabs.count - 1)].id
+                }
+                isHostsTabActive = true
+            }
+            presentError(error.localizedDescription)
             log("Connection failed: \(error.localizedDescription)", level: "ERROR")
         }
     }
