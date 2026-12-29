@@ -21,6 +21,7 @@
 | `⌘I` | Change Permissions (`chmod`) |
 | `⇧⌘I` | Change Owner / Group (`chown`) |
 | `⌘Y` | Quick Look Selected File (Local or Remote) |
+| `⌘S` | Save Inline Editor Changes (Local / Auto-Upload Remote) |
 | `⌘⌫` | Delete Selected Items |
 
 ## Transfers, Sync & Terminal

@@ -87,9 +87,15 @@ struct NiscalaSCPApplication: App {
 
             CommandGroup(replacing: .newItem) {
                 Button("New Connection…") {
-                    appState.showConnectionSheet = true
+                    appState.selectHostsTab(openNewHostForm: true)
                 }
                 .keyboardShortcut("n", modifiers: .command)
+
+                Button("Save File") {
+                    Task { await appState.savePreviewEdits() }
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!appState.isPreviewDirty || appState.isPreviewSaving)
 
                 Button("Import Sessions…") {
                     appState.showImportSheet = true

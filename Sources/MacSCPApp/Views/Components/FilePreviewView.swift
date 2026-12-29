@@ -8,6 +8,13 @@ struct FilePreviewView: View {
     @State private var copiedFeedback = false
     @AppStorage("previewWordWrap") private var wordWrap = false
 
+    private var unsavedAlertBinding: Binding<Bool> {
+        Binding(
+            get: { appState.pendingUnsavedPreviewSwitch != nil },
+            set: { if !$0 { appState.pendingUnsavedPreviewSwitch = nil } }
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let entry = appState.previewEntry, let pane = appState.previewPane {
@@ -19,6 +26,19 @@ struct FilePreviewView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(nsColor: .textBackgroundColor))
+        .alert("Unsaved Changes", isPresented: unsavedAlertBinding) {
+            Button("Save") {
+                Task { await appState.saveAndContinuePreviewSwitch() }
+            }
+            Button("Discard", role: .destructive) {
+                appState.discardAndContinuePreviewSwitch()
+            }
+            Button("Cancel", role: .cancel) {
+                appState.pendingUnsavedPreviewSwitch = nil
+            }
+        } message: {
+            Text("You have unsaved edits in '\(appState.previewEntry?.name ?? "this file")'. Save before opening another file?")
+        }
     }
 
     private func headerBar(entry: FileEntry, pane: ActivePane) -> some View {
@@ -35,10 +55,50 @@ struct FilePreviewView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            Text(entry.formattedSize)
-                .font(.caption2)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+            if case let .text(_, lineCount, truncated, isEditable) = appState.previewContent {
+                if appState.isPreviewSaving {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("Saving…")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if appState.isPreviewDirty {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text("UNSAVED")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.orange)
+                    }
+                } else if let feedback = appState.previewSaveFeedback {
+                    Label(feedback, systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.green)
+                } else if !isEditable {
+                    Text(truncated ? "READ-ONLY (512 KB CAP)" : "READ-ONLY")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("EDITABLE")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+
+                Text(truncated ? "\(lineCount)+ lines" : "\(lineCount) lines")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text(entry.formattedSize)
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
 
             if let perms = entry.permissions {
                 Text(String(format: "%o", perms & 0o777))
@@ -50,15 +110,24 @@ struct FilePreviewView: View {
                 Text(pixelSize)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-            } else if case let .text(_, lineCount, truncated) = appState.previewContent {
-                Text(truncated ? "\(lineCount)+ lines (truncated at 512 KB)" : "\(lineCount) lines")
-                    .font(.caption2)
-                    .foregroundStyle(truncated ? .orange : .secondary)
             }
 
             Spacer()
 
-            if case let .text(content, _, _) = appState.previewContent {
+            if case let .text(_, _, _, isEditable) = appState.previewContent {
+                if isEditable {
+                    Button {
+                        Task { await appState.savePreviewEdits() }
+                    } label: {
+                        Label(pane == .remote ? "Save & Upload" : "Save", systemImage: "square.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!appState.isPreviewDirty || appState.isPreviewSaving)
+                    .help("Save changes (⌘S)")
+                }
+
                 Button {
                     wordWrap.toggle()
                 } label: {
@@ -72,7 +141,7 @@ struct FilePreviewView: View {
 
                 Button {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(content, forType: .string)
+                    NSPasteboard.general.setString(appState.previewEditableText, forType: .string)
                     copiedFeedback = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                         copiedFeedback = false
@@ -91,7 +160,7 @@ struct FilePreviewView: View {
                     .font(.caption)
             }
             .controlSize(.small)
-            .help("Reload preview")
+            .help("Reload file")
 
             Button {
                 if pane == .local {
@@ -100,11 +169,11 @@ struct FilePreviewView: View {
                     appState.editRemoteFile(entry)
                 }
             } label: {
-                Label(pane == .local ? "Open" : "Edit", systemImage: "square.and.pencil")
+                Label(pane == .local ? "Open" : "External", systemImage: "square.and.pencil")
                     .font(.caption)
             }
             .controlSize(.small)
-            .help(pane == .local ? "Open in default macOS app" : "Edit in default editor (auto-upload on save)")
+            .help(pane == .local ? "Open in default macOS app" : "Open in external editor (auto-upload on save)")
 
             Button {
                 if pane == .local {
@@ -132,7 +201,7 @@ struct FilePreviewView: View {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.system(size: 24))
                     .foregroundStyle(.tertiary)
-                Text("Select a file in Local or Remote to preview it here.")
+                Text("Select a file in Local or Remote to preview or edit it here.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -141,7 +210,7 @@ struct FilePreviewView: View {
             VStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
-                Text("Loading preview for '\(fileName)'…")
+                Text("Loading '\(fileName)'…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -151,7 +220,7 @@ struct FilePreviewView: View {
                 Image(systemName: "externaldrive.badge.exclamationmark")
                     .font(.title2)
                     .foregroundStyle(.orange)
-                Text("'\(entry.name)' is \(ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)) — too large for automatic preview.")
+                Text("'\(entry.name)' is \(ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)) — too large for automatic inline preview.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Button("Load Preview Anyway") {
@@ -161,35 +230,13 @@ struct FilePreviewView: View {
                 .controlSize(.small)
             }
 
-        case let .text(content, _, _):
-            GeometryReader { geo in
-                if wordWrap {
-                    ScrollView(.vertical) {
-                        Text(content)
-                            .font(.system(size: 12, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(12)
-                            .frame(
-                                maxWidth: .infinity,
-                                minHeight: geo.size.height,
-                                alignment: .topLeading
-                            )
-                    }
-                } else {
-                    ScrollView([.vertical, .horizontal]) {
-                        Text(content)
-                            .font(.system(size: 12, design: .monospaced))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: true)
-                            .padding(12)
-                            .frame(
-                                minWidth: geo.size.width,
-                                minHeight: geo.size.height,
-                                alignment: .topLeading
-                            )
-                    }
-                }
-            }
+        case let .text(_, _, _, isEditable):
+            LineNumberTextEditor(
+                text: $appState.previewEditableText,
+                isEditable: isEditable,
+                wordWrap: wordWrap
+            )
+            .clipped()
 
         case let .image(url, _):
             if let nsImage = NSImage(contentsOf: url) {

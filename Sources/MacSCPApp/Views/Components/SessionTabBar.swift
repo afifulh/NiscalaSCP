@@ -1,3 +1,4 @@
+import MacSCPCore
 import SwiftUI
 
 struct SessionTabBar: View {
@@ -6,10 +7,45 @@ struct SessionTabBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                // Pinned Hosts Tab (Termius-style first tab, non-closable)
+                Button {
+                    appState.selectHostsTab()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "square.grid.2x2.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(appState.isHostsTabActive ? MaterialTheme.primary : .secondary)
+                        Text("Hosts")
+                            .font(.subheadline.weight(appState.isHostsTabActive ? .semibold : .medium))
+                            .foregroundStyle(appState.isHostsTabActive ? .primary : .secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: MaterialTheme.pillRadius)
+                            .fill(appState.isHostsTabActive ? MaterialTheme.surfaceCard : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: MaterialTheme.pillRadius)
+                            .stroke(
+                                appState.isHostsTabActive ? MaterialTheme.primary.opacity(0.45) : MaterialTheme.outlineVariant,
+                                lineWidth: appState.isHostsTabActive ? 1.5 : 1
+                            )
+                    )
+                    .shadow(color: appState.isHostsTabActive ? Color.black.opacity(0.06) : .clear, radius: 3, y: 1)
+                    .contentShape(RoundedRectangle(cornerRadius: MaterialTheme.pillRadius))
+                }
+                .buttonStyle(.plain)
+                .help("Hosts Manager")
+
+                Divider()
+                    .frame(height: 22)
+                    .padding(.horizontal, 2)
+
                 ForEach(appState.tabs) { tab in
                     SessionTabChip(
                         tab: tab,
-                        isSelected: tab.id == appState.activeTabID,
+                        isSelected: !appState.isHostsTabActive && tab.id == appState.activeTabID,
                         canClose: appState.tabs.count > 1 || tab.isConnected,
                         onSelect: { appState.selectTab(id: tab.id) },
                         onClose: {
@@ -19,16 +55,17 @@ struct SessionTabBar: View {
                 }
 
                 Button {
-                    appState.addNewTab(openConnectionSheet: true)
+                    appState.selectHostsTab(openNewHostForm: true)
                 } label: {
                     Image(systemName: "plus")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(MaterialTheme.onPrimaryContainer)
                         .frame(width: 34, height: 34)
                         .background(MaterialTheme.primaryContainer, in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .help("New Session Tab (⌘T)")
+                .help("New Host / Session Tab (⌘T)")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -47,16 +84,36 @@ private struct SessionTabChip: View {
 
     @State private var isHovering = false
 
+    private var resolvedHostIcon: HostDeviceIcon? {
+        guard let profile = tab.profile else { return nil }
+        return HostDeviceIcon.resolve(for: profile)
+    }
+
     var body: some View {
-        HStack(spacing: 9) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 9, height: 9)
+        HStack(spacing: 8) {
+            if let icon = resolvedHostIcon {
+                HostDeviceIconView(
+                    icon: icon,
+                    customImagePath: tab.profile?.customIconPath,
+                    size: 20,
+                    cornerRadius: 5
+                )
+            } else {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 9, height: 9)
+            }
+
+            if tab.isConnected || tab.isConnecting {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 6, height: 6)
+            }
 
             if let badge = tab.protocolBadge {
                 Text(badge)
                     .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
                         isSelected ? MaterialTheme.primary.opacity(0.18) : MaterialTheme.surfaceContainerHigh,
@@ -95,7 +152,7 @@ private struct SessionTabChip: View {
                 .help("Close Tab (⌘W)")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .frame(minWidth: 165, maxWidth: 260, minHeight: 36, maxHeight: 36)
         .background(
             RoundedRectangle(cornerRadius: MaterialTheme.pillRadius)

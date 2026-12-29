@@ -718,6 +718,28 @@ record(runTest("LocalToolScanner.importAll merges and deduplicates across source
     try assertEqual(merged.count, 2, "Duplicate web01 should be deduplicated across sources")
 })
 
+record(runTest("HostDeviceIcon backward-compatible JSON decode & resolve heuristics") {
+    let legacyJSON = """
+    {"protocolType":"sftp","host":"10.10.101.10","name":"Core-Switch-01"}
+    """.data(using: .utf8)!
+    let decoded = try JSONDecoder().decode(ConnectionProfile.self, from: legacyJSON)
+    try assertEqual(decoded.deviceIcon, .auto)
+    try assertEqual(HostDeviceIcon.resolve(for: decoded), .switchDevice)
+
+    var explicit = ConnectionProfile(name: "Core-Switch-01", protocolType: .ssh, host: "10.10.101.10", deviceIcon: .ubuntu)
+    try assertEqual(HostDeviceIcon.resolve(for: explicit), .ubuntu)
+
+    explicit.deviceIcon = .auto
+    explicit.name = "Edge Firewall"
+    try assertEqual(HostDeviceIcon.resolve(for: explicit), .firewall)
+
+    let s3Profile = ConnectionProfile(name: "Backups", protocolType: .s3, host: "s3.wasabisys.com")
+    try assertEqual(HostDeviceIcon.resolve(for: s3Profile), .cloud)
+
+    let rtrProfile = ConnectionProfile(name: "MikroTik GW", protocolType: .ssh, host: "192.168.1.1")
+    try assertEqual(HostDeviceIcon.resolve(for: rtrProfile), .router)
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

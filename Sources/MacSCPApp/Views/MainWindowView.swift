@@ -14,7 +14,10 @@ struct MainWindowView: View {
         VStack(spacing: 0) {
             SessionTabBar(appState: appState)
 
-            if isFullScreenSSHTab {
+            if appState.isHostsTabActive {
+                HostsTabView(appState: appState)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if isFullScreenSSHTab {
                 EmbeddedTerminalView(appState: appState, isFullWindowSSH: true)
                     .clipShape(RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius))
                     .overlay(
@@ -193,7 +196,7 @@ struct MainWindowView: View {
             .padding(.vertical, 4)
             }
 
-            if !isFullScreenSSHTab {
+            if !isFullScreenSSHTab && !appState.isHostsTabActive {
                 TransferStatusBar(appState: appState)
             }
         }
@@ -202,7 +205,7 @@ struct MainWindowView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
-                    appState.showConnectionSheet = true
+                    appState.selectHostsTab(openNewHostForm: true)
                 } label: {
                     Label("Connect", systemImage: "plus.circle")
                 }
@@ -639,7 +642,7 @@ struct MainWindowView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Button {
-                appState.showConnectionSheet = true
+                appState.selectHostsTab(openNewHostForm: true)
             } label: {
                 Label("New Connection", systemImage: "plus")
                     .font(.subheadline.weight(.semibold))

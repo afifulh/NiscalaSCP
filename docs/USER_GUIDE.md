@@ -6,14 +6,15 @@ NiscalaSCP is a native macOS dual-pane file transfer client and full-window SSH 
 
 ## 1. Connecting & Managing Sessions
 
-1. Press **`⌘N`** (or click **`+`** in the tab bar) to open **Saved Sessions**.
-2. Select a protocol (**SFTP**, **SCP**, **SSH Terminal**, **FTP**, **FTPS**, **WebDAV**, **Amazon S3**, or **TFTP**).
+1. NiscalaSCP opens directly to the pinned **`Hosts`** tab (non-closable first tab on the left). Click **`+ New Host`** (or press **`⌘N`**) to open the right-side editor inspector, toggle between **Grid** (cards) and **List** views, and click any host once to edit immediately or double-click to connect.
+2. Select a protocol (**SFTP**, **SCP**, **SSH Terminal**, **FTP**, **FTPS**, **WebDAV**, **Amazon S3**, or **TFTP**) and choose a **Device Icon** (**Auto-Detect**, **22 mainstream Linux distros**, macOS, Windows, FreeBSD, network/infrastructure icons, or **`Upload Custom Image…`**). You can also swap icons anytime via right-click **`Change Icon…`** — icons sync live to session tab chips.
 3. Organize your hosts into collapsible **Host Groups** (e.g. `Production`, `Staging`, `Network`), **Duplicate** any saved host (copies profile + local vault credentials), toggle host sorting between **A–Z** (by name) and **Recent** (by last connected time), or click **Import…** (`⌥⌘I`) to auto-scan and migrate sessions from **Termius**, **WinSCP**, **FileZilla**, **Cyberduck**, **Tabby**, **OpenSSH Config**, **CSV**, or **NiscalaSCP JSON**.
 4. Choose a **Password Source**:
    - **NiscalaSCP Vault** (default): AES-256-GCM encrypted in `~/Library/Application Support/NiscalaSCP/vault.enc`. With **Remember password in Encrypted Vault** checked (default), clicking **Connect** on a saved profile automatically saves your password.
    - **External Password Manager** (never stored on disk): **Bitwarden / Vaultwarden** (`rbw` or `bw` CLI with RAM-only unlock & item browser), **1Password** (`op` CLI with Touch ID), **KeePassXC** (`.kdbx`), **macOS Keychain**, **Unix `pass`**, or any **Custom Command**. Native macOS AutoFill is also supported on Username & Password fields.
 5. For **SFTP / SCP / SSH Terminal**, you can optionally configure:
    - **Network Device / Switch Mode**: Pure interactive SSH (no POSIX `ls`/`cd`), `^H` Backspace, and direct SCP path fallback.
+   - **Windows Host Mode (OpenSSH / PowerShell)**: Skips POSIX `cd ...; exec $SHELL -l` requests when connecting to Windows OpenSSH Server.
    - **Allow Legacy SSH Algorithms**: Enables `ssh-rsa` / SHA-1 KEX for older switches and routers.
    - **Jump Host / Bastion (`ProxyJump`)**: Route SSH/SFTP/SCP through an intermediate bastion host.
    - **Port Forwarding (`-L` / `-R`)**: Add Local or Remote tunnels directly to the SSH profile.
@@ -57,8 +58,9 @@ When you connect using the **`SSH Terminal`** protocol, NiscalaSCP hides the Loc
 - **Drag & Drop**: Drag files between **Local ↔ Remote** or directly from **macOS Finder** into the Remote pane — or drop directly onto a specific folder row to transfer inside that folder.
 - **Conflict Resolution**: When a destination file already exists, choose **Overwrite**, **Skip**, **Keep Both (Auto-Rename)**, or **Overwrite if Newer** (with *Apply to all* support).
 - **Transfer Queue**: View live speed (`MB/s`), `ETA`, **Pause/Resume** (byte-offset resume on SFTP & FTP), adjust parallel concurrency (`1x–4x`), or set a bandwidth cap (`512 KB/s` – `10 MB/s`).
-- **Inline Bottom-Drawer File Preview**: Switch the bottom drawer to the **`Preview`** tab (or right-click any file → **Preview in Bottom Panel**) to inspect selected **Local or Remote** files directly inside the window without opening a separate app:
-  - **Text & Code**: Up to 512 KB display cap, line counter, **Copy** button, top-left alignment, and a persistent **Wrap** toggle (word wrap on/off).
+- **Inline Bottom-Drawer File Editor & Preview**: Switch the bottom drawer to the **`Preview`** tab (or right-click any file → **Preview in Bottom Panel**) to inspect and edit **Local or Remote** files directly inside NiscalaSCP:
+  - **Code & Config Editor**: Native AppKit `NSTextView` with a left **line-number gutter**, active-line highlight, **Save (`⌘S`)** directly to Local disk or **Save & Upload** back to Remote, find bar (`⌘F`), undo/redo, persistent **Wrap** toggle, and unsaved-changes confirmation (`Save` / `Discard` / `Cancel`).
+  - **Read-Only Guard**: Valid UTF-8 text/config files up to 512 KB are editable inline; larger/truncated files open read-only so saving never truncates data.
   - **Images & PDFs**: Displays `NSImage` with pixel dimensions and inline scrollable `PDFKit` preview.
   - **Binary Files**: Shows file size, permissions, owner/group, and optional SHA-256 hash.
   - **Lazy Fetch & Size Guards**: Remote files are only downloaded when the bottom drawer is open on the `Preview` tab and cached temporarily. Large files (>2 MB text / >25 MB media) prompt with a 1-click **Load Preview Anyway** button.

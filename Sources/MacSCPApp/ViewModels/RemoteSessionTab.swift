@@ -57,7 +57,7 @@ public final class RemoteSessionTab: Identifiable {
         guard let client,
               let profile,
               profile.protocolType == .sftp,
-              !profile.isNetworkDevice else { return }
+              !profile.isNetworkDevice && !profile.isWindowsHost else { return }
         keepAliveTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))

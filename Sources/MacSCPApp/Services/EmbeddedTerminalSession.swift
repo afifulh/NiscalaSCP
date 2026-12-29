@@ -101,10 +101,10 @@ public final class EmbeddedTerminalSession: Identifiable {
         }
         args.append(target)
 
-        // Network switches (HPE/Aruba, Cisco IOS, MikroTik, FortiGate) reject SSH `exec` requests.
-        // Only send `cd <dir>; exec $SHELL -l` for standard SFTP servers with a non-root path.
+        // Network switches (HPE/Aruba, Cisco IOS, MikroTik, FortiGate) and Windows OpenSSH servers
+        // reject POSIX `cd ...; exec $SHELL -l` requests.
         let normalized = PathUtilities.normalizeRemotePath(remotePath)
-        if !profile.isNetworkDevice && profile.protocolType == .sftp && normalized != "/" {
+        if !profile.isNetworkDevice && !profile.isWindowsHost && profile.protocolType == .sftp && normalized != "/" {
             let quotedDir = PathUtilities.posixShellQuote(normalized)
             args.append("cd \(quotedDir) 2>/dev/null; exec $SHELL -l")
         }

@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 struct ConnectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     let appState: AppState
+    var initialProfileID: UUID? = nil
+    var isEmbeddedInspector: Bool = false
+    var onCloseInspector: (() -> Void)? = nil
 
     @State private var selectedProfileID: UUID?
     @State private var searchQuery = ""
@@ -15,6 +18,8 @@ struct ConnectionSheet: View {
     @State private var name = ""
     @State private var group = ""
     @State private var protocolType: ProtocolType = .sftp
+    @State private var deviceIcon: HostDeviceIcon = .auto
+    @State private var customIconPath: String? = nil
     @State private var host = ""
     @State private var port = 22
     @State private var username = ""
@@ -37,6 +42,7 @@ struct ConnectionSheet: View {
     @State private var jumpHost = ""
     @State private var sshTunnels: [SSHTunnelRule] = []
     @State private var isNetworkDevice = false
+    @State private var isWindowsHost = false
     @State private var allowLegacySSH = false
     @State private var newTunnelDirection: TunnelDirection = .local
     @State private var newTunnelLocalPort = 5432
@@ -96,9 +102,47 @@ struct ConnectionSheet: View {
     }
 
     var body: some View {
-        HSplitView {
-            // Left: Grouped Saved Sessions + Search + SSH Config Import
-            VStack(alignment: .leading, spacing: 0) {
+        Group {
+            if isEmbeddedInspector {
+                editorFormPanel
+            } else {
+                HSplitView {
+                    sidebarPanel
+                    editorFormPanel
+                }
+                .frame(width: 780, height: 590)
+            }
+        }
+        .sheet(item: $localUnlockPrompt) { prompt in
+            VaultUnlockSheet(appState: appState, prompt: prompt)
+        }
+        .onAppear {
+            if let initialProfileID, let p = appState.profiles.first(where: { $0.id == initialProfileID }) {
+                selectedProfileID = initialProfileID
+                loadIntoForm(p)
+            }
+        }
+        .onChange(of: initialProfileID) { _, newID in
+            if let newID, let p = appState.profiles.first(where: { $0.id == newID }) {
+                selectedProfileID = newID
+                loadIntoForm(p)
+            } else if newID == nil && isEmbeddedInspector {
+                resetForm()
+            }
+        }
+    }
+
+    private func closePanel() {
+        if let onCloseInspector {
+            onCloseInspector()
+        } else {
+            dismiss()
+        }
+    }
+
+    private var sidebarPanel: some View {
+        // Left: Grouped Saved Sessions + Search + SSH Config Import
+        VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text("Saved Sessions")
                         .font(.headline)
@@ -190,7 +234,8 @@ struct ConnectionSheet: View {
                         Section {
                             if isExpanded {
                                 ForEach(section.items) { profile in
-                                    HStack {
+                                    HStack(spacing: 8) {
+                                        HostDeviceIconView(icon: HostDeviceIcon.resolve(for: profile), customImagePath: profile.customIconPath, size: 24, cornerRadius: 6)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(profile.displayTitle)
                                                 .font(.body.weight(.medium))
@@ -314,7 +359,9 @@ struct ConnectionSheet: View {
                 .padding(8)
             }
             .frame(minWidth: 235, maxWidth: 280)
+    }
 
+    private var editorFormPanel: some View {
             // Right: Connection Form (Clean Material Design 3 cards with left-aligned boxed inputs)
             VStack(spacing: 0) {
                 ScrollView {
@@ -356,6 +403,53 @@ struct ConnectionSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .onChange(of: protocolType) { _, newProto in
                                     port = newProto.defaultPort
+                                }
+                            }
+                            Divider()
+                            fieldRow("Device Icon") {
+                                HStack(spacing: 8) {
+                                    HostDeviceIconView(
+                                        icon: HostDeviceIcon.resolve(for: buildProfile()),
+                                        customImagePath: customIconPath,
+                                        size: 26,
+                                        cornerRadius: 6
+                                    )
+                                    Menu {
+                                        HostIconPickerMenuItems(
+                                            currentIcon: deviceIcon,
+                                            onSelect: { chosen in
+                                                deviceIcon = chosen
+                                                if chosen != .custom { customIconPath = nil }
+                                            },
+                                            onUploadCustom: {
+                                                let targetID = selectedProfileID ?? UUID()
+                                                if let path = HostIconStorage.pickAndStoreCustomIcon(for: targetID) {
+                                                    customIconPath = path
+                                                    deviceIcon = .custom
+                                                }
+                                            }
+                                        )
+                                    } label: {
+                                        HStack {
+                                            Text(deviceIcon == .auto
+                                                 ? "Auto-Detect (\(HostDeviceIcon.resolve(for: buildProfile()).displayName))"
+                                                 : deviceIcon.displayName)
+                                                .font(.callout)
+                                                .foregroundStyle(.primary)
+                                            Spacer()
+                                            Image(systemName: "chevron.up.chevron.down")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7)
+                                                .stroke(MaterialTheme.outlineVariant, lineWidth: 1)
+                                        )
+                                    }
+                                    .menuStyle(.borderlessButton)
                                 }
                             }
                         }
@@ -492,6 +586,21 @@ struct ConnectionSheet: View {
                                 Toggle("Network Device / Switch Mode (interactive SSH, no POSIX ls/cd)", isOn: $isNetworkDevice)
                                     .toggleStyle(.checkbox)
                                     .font(.callout)
+                                Toggle("Windows Host (OpenSSH / PowerShell, skip POSIX exec)", isOn: $isWindowsHost)
+                                    .toggleStyle(.checkbox)
+                                    .font(.callout)
+                                    .onChange(of: isWindowsHost) { _, isWin in
+                                        if isWin && deviceIcon == .auto {
+                                            deviceIcon = .windows
+                                        }
+                                    }
+                                if isWindowsHost {
+                                    Text("Tip: Enable OpenSSH Server on Windows via Admin PowerShell: Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .textSelection(.enabled)
+                                }
                                 Toggle("Allow Legacy SSH Algorithms (ssh-rsa / SHA-1 KEX for older switches)", isOn: $allowLegacySSH)
                                     .toggleStyle(.checkbox)
                                     .font(.callout)
@@ -556,14 +665,16 @@ struct ConnectionSheet: View {
                             }
                         }
                     }
-                    .padding(16)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(MaterialTheme.surfaceBackground)
 
                 Divider()
 
                 HStack {
-                    Button("Cancel") { dismiss() }
+                    Button(isEmbeddedInspector ? "Close" : "Cancel") { closePanel() }
                         .keyboardShortcut(.cancelAction)
 
                     if let selID = selectedProfileID,
@@ -595,7 +706,7 @@ struct ConnectionSheet: View {
                             if pmProvider == .localVault, rememberPassword, selectedProfileID != nil, !currentSecret.isEmpty {
                                 appState.saveProfile(profile, secret: currentSecret)
                             }
-                            dismiss()
+                            closePanel()
                             Task {
                                 await appState.connect(profile: profile, secret: currentSecret, inNewTab: true)
                             }
@@ -610,7 +721,7 @@ struct ConnectionSheet: View {
                             if pmProvider == .localVault, rememberPassword, selectedProfileID != nil, !currentSecret.isEmpty {
                                 appState.saveProfile(profile, secret: currentSecret)
                             }
-                            dismiss()
+                            closePanel()
                             Task {
                                 await appState.connect(profile: profile, secret: currentSecret, inNewTab: false)
                             }
@@ -622,12 +733,7 @@ struct ConnectionSheet: View {
                 }
                 .padding(12)
             }
-            .frame(minWidth: 450)
-        }
-        .frame(width: 780, height: 590)
-        .sheet(item: $localUnlockPrompt) { prompt in
-            VaultUnlockSheet(appState: appState, prompt: prompt)
-        }
+            .frame(minWidth: 460, maxWidth: .infinity)
     }
 
     private var isFormValid: Bool {
@@ -689,7 +795,10 @@ struct ConnectionSheet: View {
             jumpHost: jumpHost.trimmingCharacters(in: .whitespacesAndNewlines),
             sshTunnels: sshTunnels,
             isNetworkDevice: isNetworkDevice,
+            isWindowsHost: isWindowsHost,
             allowLegacySSH: allowLegacySSH,
+            deviceIcon: deviceIcon,
+            customIconPath: customIconPath,
             lastConnectedAt: appState.profiles.first(where: { $0.id == selectedProfileID })?.lastConnectedAt
         )
     }
@@ -708,7 +817,10 @@ struct ConnectionSheet: View {
         jumpHost = p.jumpHost
         sshTunnels = p.sshTunnels
         isNetworkDevice = p.isNetworkDevice
+        isWindowsHost = p.isWindowsHost
         allowLegacySSH = p.allowLegacySSH
+        deviceIcon = p.deviceIcon
+        customIconPath = p.customIconPath
         pmTestResult = nil
 
         if let source = p.passwordSource, source.provider != .localVault {
@@ -754,7 +866,10 @@ struct ConnectionSheet: View {
         jumpHost = ""
         sshTunnels = []
         isNetworkDevice = false
+        isWindowsHost = false
         allowLegacySSH = false
+        deviceIcon = .auto
+        customIconPath = nil
         initialRemotePath = "/"
         s3AccessKeyId = ""
         s3Bucket = ""

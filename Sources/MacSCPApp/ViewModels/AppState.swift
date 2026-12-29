@@ -21,7 +21,7 @@ public enum PreviewContent: Sendable {
     case idle
     case loading(fileName: String)
     case tooLarge(entry: FileEntry, pane: ActivePane, sizeBytes: Int64)
-    case text(content: String, lineCount: Int, truncated: Bool)
+    case text(content: String, lineCount: Int, truncated: Bool, isEditable: Bool)
     case image(url: URL, pixelSize: String)
     case pdf(url: URL)
     case binary(sizeText: String, sha256: String?)
@@ -206,6 +206,8 @@ public final class AppState {
     public var remoteRecursiveResults: [FileEntry] = []
 
     // UI State
+    public var isHostsTabActive = true
+    public var hostsTabShouldOpenNewForm = false
     public var activePane: ActivePane = .local
     public var showHiddenFiles = false
     public var autoFollowRemoteDir = false
@@ -242,12 +244,22 @@ public final class AppState {
     public var pendingCloseSession: PendingCloseSession?
     public var infoBannerMessage: String?
 
-    // Bottom Drawer Inline File Preview State
+    // Bottom Drawer Inline File Preview / Editor State
     public var previewEntry: FileEntry?
     public var previewPane: ActivePane?
     public var previewLocalURL: URL?
     public var previewContent: PreviewContent = .idle
+    public var previewEditableText: String = ""
+    public var previewOriginalText: String = ""
+    public var previewIsEditable: Bool = false
+    public var isPreviewSaving: Bool = false
+    public var previewSaveFeedback: String?
+    public var pendingUnsavedPreviewSwitch: (entry: FileEntry, pane: ActivePane)?
     private var previewTask: Task<Void, Never>?
+
+    public var isPreviewDirty: Bool {
+        previewIsEditable && previewEditableText != previewOriginalText
+    }
 
     // In-memory-only password manager unlock sessions (never written to disk)
     private var bitwardenSessionToken: String?
@@ -510,22 +522,49 @@ public final class AppState {
 
     @discardableResult
     public func addNewTab(openConnectionSheet: Bool = true) -> RemoteSessionTab {
+        if openConnectionSheet {
+            selectHostsTab(openNewHostForm: true)
+            return activeTab
+        }
         let newTab = RemoteSessionTab()
         tabs.append(newTab)
         activeTabID = newTab.id
+        isHostsTabActive = false
         newTab.terminal.startLocalShell(directory: localPath)
-        if openConnectionSheet {
-            showConnectionSheet = true
-        }
         return newTab
+    }
+
+    public func selectHostsTab(openNewHostForm: Bool = false) {
+        isHostsTabActive = true
+        if openNewHostForm {
+            hostsTabShouldOpenNewForm = true
+        }
     }
 
     public func selectTab(id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
         activeTabID = id
+        isHostsTabActive = false
         let tab = activeTab
         if !tab.terminal.isRunning {
             tab.terminal.startLocalShell(directory: localPath)
+        }
+    }
+
+    public func updateProfileIcon(profileID: UUID, icon: HostDeviceIcon, customIconPath: String? = nil) {
+        guard var profile = profiles.first(where: { $0.id == profileID }) else { return }
+        profile.deviceIcon = icon
+        if icon == .custom {
+            profile.customIconPath = customIconPath
+        } else if customIconPath == nil {
+            profile.customIconPath = nil
+        }
+        if let updated = try? profileStore.upsert(profile) {
+            profiles = updated
+        }
+        for tab in tabs where tab.profile?.id == profileID {
+            tab.profile?.deviceIcon = icon
+            tab.profile?.customIconPath = profile.customIconPath
         }
     }
 
@@ -852,6 +891,7 @@ public final class AppState {
             targetTab = addNewTab(openConnectionSheet: false)
         } else {
             targetTab = activeTab
+            isHostsTabActive = false
             await targetTab.disconnect(restartLocalTerminalAt: nil)
         }
 
@@ -1812,14 +1852,27 @@ public final class AppState {
         entry: FileEntry,
         pane: ActivePane,
         forceLoadLarge: Bool = false,
-        bypassCache: Bool = false
+        bypassCache: Bool = false,
+        ignoreDirty: Bool = false
     ) {
         guard !entry.isDirectory else { return }
         guard showBottomDrawer, bottomDrawerTab == .preview else { return }
 
+        if !ignoreDirty && !bypassCache && isPreviewDirty {
+            if let current = previewEntry, current.path == entry.path && previewPane == pane {
+                return
+            }
+            pendingUnsavedPreviewSwitch = (entry, pane)
+            return
+        }
+
         previewTask?.cancel()
         previewEntry = entry
         previewPane = pane
+        previewSaveFeedback = nil
+        previewIsEditable = false
+        previewEditableText = ""
+        previewOriginalText = ""
 
         let ext = URL(fileURLWithPath: entry.name).pathExtension.lowercased()
         let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "ico"]
@@ -1843,7 +1896,7 @@ public final class AppState {
                     Self.buildPreviewContent(from: localURL, isImage: isImage, isPDF: isPDF)
                 }.value
                 guard !Task.isCancelled else { return }
-                self?.previewContent = content
+                self?.applyPreviewContent(content)
             }
         } else {
             let tab = activeTab
@@ -1868,7 +1921,7 @@ public final class AppState {
                         Self.buildPreviewContent(from: cachedURL, isImage: isImage, isPDF: isPDF)
                     }.value
                     guard !Task.isCancelled else { return }
-                    self?.previewContent = content
+                    self?.applyPreviewContent(content)
                 }
                 return
             }
@@ -1884,13 +1937,77 @@ public final class AppState {
                         Self.buildPreviewContent(from: cachedURL, isImage: isImage, isPDF: isPDF)
                     }.value
                     guard !Task.isCancelled else { return }
-                    self?.previewContent = content
+                    self?.applyPreviewContent(content)
                 } catch {
                     guard !Task.isCancelled else { return }
                     self?.previewContent = .error(error.localizedDescription)
                 }
             }
         }
+    }
+
+    private func applyPreviewContent(_ content: PreviewContent) {
+        previewContent = content
+        if case let .text(text, _, _, isEditable) = content {
+            previewEditableText = text
+            previewOriginalText = text
+            previewIsEditable = isEditable
+        } else {
+            previewEditableText = ""
+            previewOriginalText = ""
+            previewIsEditable = false
+        }
+    }
+
+    public func savePreviewEdits() async {
+        guard isPreviewDirty, let entry = previewEntry, let pane = previewPane, let localURL = previewLocalURL else { return }
+        isPreviewSaving = true
+        previewSaveFeedback = nil
+        let textToSave = previewEditableText
+        do {
+            try textToSave.write(to: localURL, atomically: true, encoding: .utf8)
+            if pane == .remote {
+                guard let client = activeTab.client, activeTab.isConnected else {
+                    throw MacSCPError.notConnected
+                }
+                try await client.upload(localURL: localURL, remotePath: entry.path) { _ in }
+                await refreshRemote()
+                log("Saved & uploaded '\(entry.name)' from inline editor.")
+            } else {
+                refreshLocal()
+                log("Saved '\(entry.name)' from inline editor.")
+            }
+            previewOriginalText = textToSave
+            let lines = textToSave.split(separator: "\n", omittingEmptySubsequences: false).count
+            previewContent = .text(content: textToSave, lineCount: lines, truncated: false, isEditable: true)
+            previewSaveFeedback = "Saved"
+            isPreviewSaving = false
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                if self?.previewSaveFeedback == "Saved" {
+                    self?.previewSaveFeedback = nil
+                }
+            }
+        } catch {
+            isPreviewSaving = false
+            previewSaveFeedback = nil
+            errorMessage = "Save failed: \(error.localizedDescription)"
+            log("Inline editor save failed for '\(entry.name)': \(error.localizedDescription)", level: "ERROR")
+        }
+    }
+
+    public func discardAndContinuePreviewSwitch() {
+        guard let pending = pendingUnsavedPreviewSwitch else { return }
+        pendingUnsavedPreviewSwitch = nil
+        requestPreview(entry: pending.entry, pane: pending.pane, ignoreDirty: true)
+    }
+
+    public func saveAndContinuePreviewSwitch() async {
+        guard let pending = pendingUnsavedPreviewSwitch else { return }
+        await savePreviewEdits()
+        guard !isPreviewDirty else { return }
+        pendingUnsavedPreviewSwitch = nil
+        requestPreview(entry: pending.entry, pane: pending.pane, ignoreDirty: true)
     }
 
     private nonisolated static func buildPreviewContent(from url: URL, isImage: Bool, isPDF: Bool) -> PreviewContent {
@@ -1936,7 +2053,8 @@ public final class AppState {
 
         if let text = String(data: sampleData, encoding: .utf8) ?? String(data: sampleData, encoding: .isoLatin1) {
             let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
-            return .text(content: text, lineCount: lines, truncated: truncated)
+            let isUTF8 = String(data: sampleData, encoding: .utf8) != nil
+            return .text(content: text, lineCount: lines, truncated: truncated, isEditable: !truncated && isUTF8)
         }
 
         return .binary(sizeText: sizeText, sha256: nil)
