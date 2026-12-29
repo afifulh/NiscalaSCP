@@ -229,6 +229,8 @@ public final class AppState {
     public var showBottomDrawer = true
     public var bottomDrawerTab: BottomDrawerTab = .terminal
     public var errorMessage: String?
+    public var connectingStatusMessage: String?
+    public var connectingProfileID: UUID?
 
     // Built-in TFTP Server State
     public var isTFTPServerRunning = false
@@ -947,7 +949,10 @@ public final class AppState {
             await targetTab.disconnect(restartLocalTerminalAt: nil)
         }
 
+        targetTab.profile = profile
         targetTab.isConnecting = true
+        connectingProfileID = profile.id
+        connectingStatusMessage = "Connecting to \(profile.displayTitle) (\(profile.protocolType.displayName))…"
         errorMessage = nil
         log("Connecting to \(profile.displayTitle) via \(profile.protocolType.displayName)...")
 
@@ -965,6 +970,8 @@ public final class AppState {
             targetTab.isConnected = true
             targetTab.isConnecting = false
             targetTab.connectionLost = false
+            connectingProfileID = nil
+            connectingStatusMessage = nil
             targetTab.remotePath = await client.currentDirectory
             targetTab.startKeepAlive()
 
@@ -992,6 +999,8 @@ public final class AppState {
             targetTab.isConnecting = false
             targetTab.isConnected = false
             targetTab.client = nil
+            connectingProfileID = nil
+            connectingStatusMessage = nil
             self.errorMessage = error.localizedDescription
             log("Connection failed: \(error.localizedDescription)", level: "ERROR")
         }

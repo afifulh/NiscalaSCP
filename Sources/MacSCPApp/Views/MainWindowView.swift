@@ -731,30 +731,44 @@ struct MainWindowView: View {
     }
 
     private var remoteDisconnectedPlaceholder: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(MaterialTheme.primaryContainer)
-                    .frame(width: 68, height: 68)
-                Image(systemName: "externaldrive.connected.to.line.below")
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(MaterialTheme.onPrimaryContainer)
+        Group {
+            if appState.isConnecting {
+                VStack(spacing: 14) {
+                    ProgressView()
+                        .controlSize(.large)
+                    Text(appState.connectingStatusMessage ?? "Connecting to host…")
+                        .font(.title3.weight(.semibold))
+                    Text("Authenticating and initializing remote session. This may take a few seconds.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                VStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(MaterialTheme.primaryContainer)
+                            .frame(width: 68, height: 68)
+                        Image(systemName: "externaldrive.connected.to.line.below")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(MaterialTheme.onPrimaryContainer)
+                    }
+                    Text("Not Connected")
+                        .font(.title3.weight(.semibold))
+                    Text("Connect via SFTP, SCP, FTP/FTPS, WebDAV, or Amazon S3.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        appState.selectHostsTab(openNewHostForm: true)
+                    } label: {
+                        Label("New Connection", systemImage: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .clipShape(Capsule())
+                }
             }
-            Text("Not Connected")
-                .font(.title3.weight(.semibold))
-            Text("Connect via SFTP, SCP, FTP/FTPS, WebDAV, or Amazon S3.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Button {
-                appState.selectHostsTab(openNewHostForm: true)
-            } label: {
-                Label("New Connection", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.borderedProminent)
-            .clipShape(Capsule())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

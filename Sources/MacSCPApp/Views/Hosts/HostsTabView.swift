@@ -67,6 +67,24 @@ struct HostsTabView: View {
         HSplitView {
             VStack(spacing: 0) {
                 topToolbar
+                if let connectingMsg = appState.connectingStatusMessage {
+                    Divider()
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(connectingMsg)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Button("View Tab") {
+                            appState.isHostsTabActive = false
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(MaterialTheme.primaryContainer.opacity(0.55))
+                }
                 Divider()
                 ScrollView {
                     if appState.profiles.isEmpty {
@@ -90,6 +108,7 @@ struct HostsTabView: View {
                                                     HostGridCard(
                                                         profile: profile,
                                                         isSelected: showInspector && editingProfileID == profile.id,
+                                                        isConnecting: appState.connectingProfileID == profile.id,
                                                         onConnect: { connectTo(profile) },
                                                         onEdit: { openEditor(for: profile.id) },
                                                         onDuplicate: { duplicate(profile) },
@@ -111,6 +130,7 @@ struct HostsTabView: View {
                                                     HostListRow(
                                                         profile: profile,
                                                         isSelected: showInspector && editingProfileID == profile.id,
+                                                        isConnecting: appState.connectingProfileID == profile.id,
                                                         onConnect: { connectTo(profile) },
                                                         onEdit: { openEditor(for: profile.id) },
                                                         onDuplicate: { duplicate(profile) },
@@ -446,6 +466,7 @@ struct HostsTabView: View {
 private struct HostGridCard: View {
     let profile: ConnectionProfile
     let isSelected: Bool
+    var isConnecting: Bool = false
     let onConnect: () -> Void
     let onEdit: () -> Void
     let onDuplicate: () -> Void
@@ -480,7 +501,11 @@ private struct HostGridCard: View {
 
                 Spacer(minLength: 4)
 
-                if isHovering {
+                if isConnecting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .help("Connecting…")
+                } else {
                     Button(action: onEdit) {
                         Image(systemName: "pencil")
                             .font(.caption.weight(.semibold))
@@ -489,6 +514,7 @@ private struct HostGridCard: View {
                             .background(MaterialTheme.surfaceContainerHigh, in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .opacity(isHovering || isSelected ? 1 : 0.45)
                     .help("Edit Host")
                 }
             }
@@ -537,8 +563,7 @@ private struct HostGridCard: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
-        .onTapGesture { onEdit() }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { onConnect() })
+        .onTapGesture(count: 2, perform: onConnect)
         .contextMenu {
             hostContextMenu(
                 profile: profile,
@@ -556,6 +581,7 @@ private struct HostGridCard: View {
 private struct HostListRow: View {
     let profile: ConnectionProfile
     let isSelected: Bool
+    var isConnecting: Bool = false
     let onConnect: () -> Void
     let onEdit: () -> Void
     let onDuplicate: () -> Void
@@ -605,11 +631,21 @@ private struct HostListRow: View {
 
             HStack(spacing: 4) {
                 Button(action: onConnect) {
-                    Text("Connect")
-                        .font(.caption.weight(.medium))
+                    if isConnecting {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Connecting…")
+                                .font(.caption.weight(.medium))
+                        }
+                    } else {
+                        Text("Connect")
+                            .font(.caption.weight(.medium))
+                    }
                 }
                 .controlSize(.small)
                 .buttonStyle(.bordered)
+                .disabled(isConnecting)
 
                 Button(action: onEdit) {
                     Image(systemName: "pencil")
@@ -636,8 +672,7 @@ private struct HostListRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
-        .onTapGesture { onEdit() }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { onConnect() })
+        .onTapGesture(count: 2, perform: onConnect)
         .contextMenu {
             hostContextMenu(
                 profile: profile,
