@@ -672,13 +672,7 @@ public final class AppState {
     }
 
     public func isDuplicateProfile(_ candidate: ConnectionProfile) -> Bool {
-        profiles.contains { existing in
-            existing.protocolType == candidate.protocolType
-                && existing.host.caseInsensitiveCompare(candidate.host) == .orderedSame
-                && existing.port == candidate.port
-                && existing.username == candidate.username
-                && existing.name.caseInsensitiveCompare(candidate.name) == .orderedSame
-        }
+        profiles.contains { $0.isSameImportTarget(as: candidate) }
     }
 
     @discardableResult
@@ -687,10 +681,9 @@ public final class AppState {
         includeSecrets: Bool,
         groupOverride: String? = nil,
         overwriteDuplicates: Bool = false
-    ) -> (imported: Int, skipped: Int) {
+    ) -> ImportOutcome {
         let trimmedGroup = groupOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var importedCount = 0
-        var skippedCount = 0
+        var outcome = ImportOutcome()
 
         for item in items {
             var profile = item.profile
@@ -698,36 +691,41 @@ public final class AppState {
                 profile.group = trimmedGroup
             }
 
-            if let existing = profiles.first(where: {
-                $0.protocolType == profile.protocolType
-                    && $0.host.caseInsensitiveCompare(profile.host) == .orderedSame
-                    && $0.port == profile.port
-                    && $0.username == profile.username
-                    && $0.name.caseInsensitiveCompare(profile.name) == .orderedSame
-            }) {
+            if let existing = profiles.first(where: { $0.isSameImportTarget(as: profile) }) {
                 if overwriteDuplicates {
                     profile.id = existing.id
                 } else {
-                    skippedCount += 1
+                    outcome.skipped += 1
                     continue
                 }
             }
 
             do {
                 profiles = try profileStore.upsert(profile)
-                if includeSecrets, let sec = item.secret, !sec.isEmpty {
-                    try? vault.saveSecret(sec, for: profile.id)
-                }
-                importedCount += 1
+                outcome.imported += 1
+                if item.needsKeyFile { outcome.needKeyFile.append(profile.displayTitle) }
             } catch {
+                outcome.failed += 1
+                outcome.failureReason = error.localizedDescription
                 log("Failed to import \(profile.displayTitle): \(error.localizedDescription)", level: "ERROR")
+                continue
+            }
+
+            if includeSecrets, let sec = item.secret, !sec.isEmpty {
+                do {
+                    try vault.saveSecret(sec, for: profile.id)
+                    outcome.passwordsSaved += 1
+                } catch {
+                    outcome.passwordsFailed += 1
+                    log("Failed to save the password for \(profile.displayTitle): \(error.localizedDescription)", level: "ERROR")
+                }
             }
         }
 
-        if importedCount > 0 {
-            log("Imported \(importedCount) session(s)\(skippedCount > 0 ? ", skipped \(skippedCount) duplicate(s)" : "")")
+        if outcome.imported > 0 {
+            log("Imported \(outcome.imported) session(s)\(outcome.skipped > 0 ? ", skipped \(outcome.skipped) duplicate(s)" : "")")
         }
-        return (importedCount, skippedCount)
+        return outcome
     }
 
     public func exportProfilesJSON() -> Data? {

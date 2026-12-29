@@ -47,17 +47,21 @@ public struct ImportedSession: Identifiable, Sendable {
     public var profile: ConnectionProfile
     public var secret: String?
     public let source: ImportSource
+    /// The host logs in with an SSH key that the source app keeps to itself, so the user must pick a key file.
+    public let needsKeyFile: Bool
 
     public init(
         id: UUID = UUID(),
         profile: ConnectionProfile,
         secret: String? = nil,
-        source: ImportSource
+        source: ImportSource,
+        needsKeyFile: Bool = false
     ) {
         self.id = id
         self.profile = profile
         self.secret = secret
         self.source = source
+        self.needsKeyFile = needsKeyFile
     }
 }
 
@@ -80,6 +84,7 @@ public struct DetectedLocalSource: Identifiable, Sendable {
 public enum DetectedToolStatus: String, Sendable {
     case readyToImport
     case exportFound
+    case permissionNeeded
     case guidedExportNeeded
 }
 
