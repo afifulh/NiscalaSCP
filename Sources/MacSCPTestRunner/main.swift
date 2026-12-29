@@ -484,6 +484,29 @@ record(runTest("TermiusAndCSVImporter parses Termius CSV & JSON") {
     try assertEqual(jsonItems[0].profile.host, "192.168.1.10")
 })
 
+record(runTest("TermiusAndCSVImporter handles CRLF, BOM, Hostname/IP & telnet rows") {
+    let csv = "\u{FEFF}Label,Groups,Hostname/IP,Protocol,Port\r\nweb,Prod,10.0.0.1,ssh,22\r\nswitch,Net,10.0.0.2,telnet,23\r\ndb,Prod,10.0.0.3,ssh,2222\r\n"
+    let items = TermiusAndCSVImporter.parseCSV(contents: csv)
+    try assertEqual(items.map(\.profile.name), ["web", "db"])
+    try assertEqual(items.map(\.profile.host), ["10.0.0.1", "10.0.0.3"])
+    try assertEqual(items.map(\.profile.port), [22, 2222])
+    try assertEqual(items[0].source, .termius)
+})
+
+record(runTest("SSHConfigImporter keeps each host in its own # Group") {
+    let config = """
+    # Group: A
+    Host a
+        HostName 10.0.0.1
+
+    # Group: B
+    Host b
+        HostName 10.0.0.2
+    """
+    let parsed = SSHConfigImporter.parse(contents: config)
+    try assertEqual(parsed.map(\.name), ["a", "b"])
+    try assertEqual(parsed.map(\.group), ["A", "B"])
+})
 record(runTest("WinSCPImporter parses WinSCP.ini groups & protocols") {
     let ini = """
     [Sessions\\Default%20Settings]
