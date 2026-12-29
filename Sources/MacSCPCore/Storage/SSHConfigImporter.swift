@@ -53,6 +53,8 @@ public enum SSHConfigImporter {
                 if comment.lowercased().hasPrefix("group:") {
                     let parsedGroup = comment.dropFirst("group:".count).trimmingCharacters(in: .whitespaces)
                     if !parsedGroup.isEmpty {
+                        // Finish the previous host first, or it would be saved under this new group.
+                        flushCurrent()
                         activeGroup = parsedGroup
                     }
                 }

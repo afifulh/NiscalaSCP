@@ -10,7 +10,7 @@ public enum TermiusAndCSVImporter {
         guard rows.count >= 2 else { return [] }
 
         let headers = rows[0].map { normalizeHeader($0) }
-        let isTermius = headers.contains("label") && (headers.contains("groups") || headers.contains("tags") || headers.contains("address") || headers.contains("hostname"))
+        let isTermius = headers.contains("label") && (headers.contains("groups") || headers.contains("tags") || headers.contains("address") || headers.contains("hostname") || headers.contains("hostname/ip"))
         let source: ImportSource = isTermius ? .termius : defaultSource
 
         func col(_ names: [String]) -> Int? {
@@ -24,7 +24,7 @@ public enum TermiusAndCSVImporter {
 
         let nameIdx = col(["label", "name", "title", "alias", "session", "session_name"])
         let groupIdx = col(["groups", "group", "folder", "category", "tags"])
-        let hostIdx = col(["hostname", "host", "address", "ip", "server", "ip_address"])
+        let hostIdx = col(["hostname", "hostname/ip", "host", "address", "ip", "server", "ip_address"])
         let portIdx = col(["port", "port_number"])
         let userIdx = col(["username", "user", "login"])
         let protoIdx = col(["protocol", "type", "scheme"])
@@ -47,7 +47,10 @@ public enum TermiusAndCSVImporter {
             let name = value(at: nameIdx)
             let rawGroup = value(at: groupIdx)
             let group = rawGroup.isEmpty ? (isTermius ? "Termius" : "") : rawGroup
-            let proto = parseProtocol(value(at: protoIdx))
+            let rawProto = value(at: protoIdx)
+            // Telnet is not supported; importing it as SFTP would create a host that can never connect.
+            guard rawProto.lowercased() != "telnet" else { continue }
+            let proto = parseProtocol(rawProto)
             let port = Int(value(at: portIdx)) ?? proto.defaultPort
             let username = value(at: userIdx)
             let secret = value(at: passIdx)
@@ -232,7 +235,15 @@ public enum TermiusAndCSVImporter {
         var currentRow: [String] = []
         var currentField = ""
         var inQuotes = false
-        let chars = Array(text)
+        // Swift treats "\r\n" as a single Character, so normalize line endings first.
+        // Also drop the UTF-8 BOM that Excel adds, or it becomes part of the first header.
+        var normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        if normalized.unicodeScalars.first == "\u{FEFF}" {
+            normalized.unicodeScalars.removeFirst()
+        }
+        let chars = Array(normalized)
         var i = 0
 
         while i < chars.count {
@@ -254,16 +265,6 @@ public enum TermiusAndCSVImporter {
                     inQuotes = true
                 } else if ch == "," || ch == ";" {
                     currentRow.append(currentField)
-                    currentField = ""
-                } else if ch == "\r" {
-                    if i + 1 < chars.count && chars[i + 1] == "\n" {
-                        i += 1
-                    }
-                    currentRow.append(currentField)
-                    if !currentRow.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                        rows.append(currentRow)
-                    }
-                    currentRow = []
                     currentField = ""
                 } else if ch == "\n" {
                     currentRow.append(currentField)

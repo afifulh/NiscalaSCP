@@ -137,23 +137,26 @@ public enum LocalToolScanner {
         let termiusSupportPath = "\(home)/Library/Application Support/Termius"
         let termiusCLI = findBinary(named: "termius")
         if fm.fileExists(atPath: termiusAppPath) || fm.fileExists(atPath: termiusSupportPath) || termiusCLI != nil {
+            let canReadLocally = TermiusLocalImporter.isAvailable
             let detail: String
-            if termiusCLI != nil {
+            if canReadLocally {
+                detail = "Installed — macOS will ask for Keychain access when you import"
+            } else if termiusCLI != nil {
                 detail = "Installed + CLI found — ready to export"
             } else if foundTermiusExport {
                 detail = "Installed (E2EE database) — export file also detected above"
             } else {
-                detail = "Installed (E2EE encrypted DB) — export via Settings → Export"
+                detail = "Installed — open Termius and sign in, then scan again"
             }
             entries.append(ScannedToolEntry(
                 id: "termius-app",
                 source: .termius,
                 name: "Termius",
-                status: .guidedExportNeeded,
+                status: canReadLocally ? .permissionNeeded : .guidedExportNeeded,
                 detail: detail,
                 appURL: fm.fileExists(atPath: termiusAppPath) ? URL(fileURLWithPath: termiusAppPath) : nil,
                 cliPath: termiusCLI,
-                exportHint: "In Termius Desktop: Settings → Export → Export to SSH Config (or Hosts → Export CSV), then drop or choose the file here."
+                exportHint: "Open Termius and sign in on this Mac, then scan again. You can also choose a CSV, JSON, or SSH config file."
             ))
         }
 

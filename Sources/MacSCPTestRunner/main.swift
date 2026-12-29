@@ -484,6 +484,175 @@ record(runTest("TermiusAndCSVImporter parses Termius CSV & JSON") {
     try assertEqual(jsonItems[0].profile.host, "192.168.1.10")
 })
 
+record(runTest("TermiusAndCSVImporter handles CRLF, BOM, Hostname/IP & telnet rows") {
+    let csv = "\u{FEFF}Label,Groups,Hostname/IP,Protocol,Port\r\nweb,Prod,10.0.0.1,ssh,22\r\nswitch,Net,10.0.0.2,telnet,23\r\ndb,Prod,10.0.0.3,ssh,2222\r\n"
+    let items = TermiusAndCSVImporter.parseCSV(contents: csv)
+    try assertEqual(items.map(\.profile.name), ["web", "db"])
+    try assertEqual(items.map(\.profile.host), ["10.0.0.1", "10.0.0.3"])
+    try assertEqual(items.map(\.profile.port), [22, 2222])
+    try assertEqual(items[0].source, .termius)
+})
+
+record(runTest("SSHConfigImporter keeps each host in its own # Group") {
+    let config = """
+    # Group: A
+    Host a
+        HostName 10.0.0.1
+
+    # Group: B
+    Host b
+        HostName 10.0.0.2
+    """
+    let parsed = SSHConfigImporter.parse(contents: config)
+    try assertEqual(parsed.map(\.name), ["a", "b"])
+    try assertEqual(parsed.map(\.group), ["A", "B"])
+})
+
+/// Encrypted by libsodium with key 00 01 … 1f, so these also check our cipher against another implementation.
+let termiusFixtures: [String: String] = [
+    "Web Prod": "BAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQFeOo2gzbBhEnbvod/eeomhzsxisOCyH3U=",
+    "10.0.0.5": "BAECAgICAgICAgICAgICAgICAgICAgICAgKOi8ZGua+C5Zr1TT5nROTNpjcyEH3qf4U=",
+    "deploy": "BAEDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwOlN3Gz9QTgFJ1sSfB7nmf58HBkCabh",
+    "s3cret-pass": "BAEEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBARfA0c+/wtCzlaxmvuhLylqW5gjUcZWRb+/kBI=",
+    "DB Local": "BAEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUDilnZqqr6QPrpD4KRFatluKx54ARNgF4=",
+    "3232235777": "BAEGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgZsd8QOIL4POOxrQ+0Zd6x/mkudkKunAundcA==",
+    "Production": "BAEHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwd/yYAjrdXiVgDC6P4wL9PhRKeALr0EZFCPLQ==",
+    "EU": "BAEICAgICAgICAgICAgICAgICAgICAgICAiQ2+Qkx5ZNpSvF60WE8dOQpHU=",
+    "ssh-ed25519 AAAATESTKEY user@mac": "BAEJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQlNUiJfevy/DqVN2aGweX2BMkYEFbYRWOJPfKjk4xbajmm+nkj4zI8l2sbrw/F9AHM=",
+    "key-phrase": "BAEKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgodTaFhDhcKLyZA4e3WCkNJyVHvgzxlKOOUcA==",
+    "long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-long-label-": "BAELCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwvmXVKdXK3Jaz9GzOvGUqhLyvvcMNDy+UMhi4QmMAIfYcqIKXtWwqUuaA2dgvAULuPAp8xr6Zk7q9iRwkPbV81MCNmQS0vSEDGnH7RVBUHqEj2teJaZvXYXNXRgw0jqayflS+S4DpH+NhMQ3eJZxbSdC0gGvrj8CsQd+6hHZZToMwqbMcEhbg/zItXInuSjBkjUTebSa1u1zYqwDhDcCrCsP7BcKRgOZBW1dLZSZG/LABYpqlyaWZ/ohM/YFSdcYOdqLBCqRfd8aJJ1aGpAg6YKbVUTk39Ozn2pYo1HjgAlWI3neg9R4TvNJN7wXQ==",
+]
+
+/// Writes a minimal Chromium IndexedDB folder: one LevelDB log holding V8-encoded records.
+func writeTermiusDatabase(_ tables: [(name: String, rows: [[(String, Any?)]])], deletedHostRow: Int? = nil) throws -> URL {
+    func varint(_ value: Int) -> [UInt8] {
+        var value = value, out: [UInt8] = []
+        while value > 127 { out.append(UInt8(value & 127 | 128)); value >>= 7 }
+        return out + [UInt8(value)]
+    }
+    func utf16(_ text: String) -> [UInt8] { text.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 255)] } }
+    func encode(_ value: Any?, wide: Bool = false) -> [UInt8] {
+        switch value {
+        case let text as String where wide:
+            let bytes = text.utf16.flatMap { [UInt8($0 & 255), UInt8($0 >> 8)] }
+            return [0x63] + varint(bytes.count) + bytes
+        case let text as String: return [0x22] + varint(text.utf8.count) + Array(text.utf8)
+        case let number as Int: return [0x49] + varint(number * 2)
+        case let object as [(String, Any?)]:
+            // "label" uses a 16-bit name, as seen in real data.
+            return [0x6f] + object.flatMap { encode($0.0, wide: $0.0 == "label") + encode($0.1) } + [0x7b] + varint(object.count)
+        default: return [0x30]
+        }
+    }
+    var operations: [UInt8] = []
+    var count = 0
+    func put(_ key: [UInt8], _ value: [UInt8]) {
+        operations += [1] + varint(key.count) + key + varint(value.count) + value
+        count += 1
+    }
+    // Like Chromium, keep `local_id` only in the primary key: type 3 plus a little-endian double.
+    func recordKey(_ database: UInt8, _ row: Int, _ fields: [(String, Any?)]) -> [UInt8] {
+        let number = fields.first { $0.0 == "local_id" }?.1 as? Int ?? 1000 + row
+        let bits = Double(number).bitPattern
+        return [0, database, 1, 1, 3] + (0..<8).map { UInt8(truncatingIfNeeded: bits >> (8 * UInt64($0))) }
+    }
+    for (index, table) in tables.enumerated() {
+        let id = UInt8(index + 1)
+        put([0, 0, 0, 0, 201] + varint(6) + utf16("file__") + varint(table.name.count) + utf16(table.name), [id])
+        for (row, fields) in table.rows.enumerated() {
+            put(recordKey(id, row, fields), [1, 0xff, 0x14, 0xff, 0x0f] + encode(fields.filter { $0.0 != "local_id" }))
+        }
+        if table.name == "hosts", let deletedHostRow {
+            let key = recordKey(id, deletedHostRow, table.rows[deletedHostRow])
+            operations += [0] + varint(key.count) + key
+            count += 1
+        }
+    }
+    let batch = [1, 0, 0, 0, 0, 0, 0, 0, UInt8(count), 0, 0, 0] + operations
+    let log = [0, 0, 0, 0, UInt8(batch.count & 255), UInt8(batch.count >> 8), 1] + batch
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("termius-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data(log).write(to: folder.appendingPathComponent("000001.log"))
+    return folder
+}
+
+func termiusTestDatabase() throws -> URL {
+    func enc(_ text: String) -> String { termiusFixtures[text]! }
+    func link(_ id: Int?, _ local: Int?) -> [(String, Any?)] { [("id", id), ("local_id", local)] }
+    let long = termiusFixtures.keys.first { $0.hasPrefix("long-label-") }!
+    return try writeTermiusDatabase([
+        ("hosts", [
+            [("id", 1), ("address", enc("10.0.0.5")), ("label", enc("Web Prod")), ("ssh_config", link(7, nil)), ("group", link(20, nil))],
+            [("local_id", 2), ("address", enc("3232235777")), ("label", enc("DB Local")), ("ssh_config", link(nil, 8)), ("group", nil)],
+            [("id", 3), ("address", enc("10.0.0.5")), ("label", enc("Web Prod")), ("ssh_config", link(7, nil))],
+            [("id", 4), ("address", enc("10.0.0.5")), ("label", enc(long)), ("ssh_config", nil), ("telnet_config", link(1, nil))]
+        ]),
+        ("groups", [
+            [("id", 20), ("label", enc("EU")), ("parent_group", link(21, nil)), ("ssh_config", nil)],
+            [("id", 21), ("label", enc("Production")), ("ssh_config", link(9, nil))]
+        ]),
+        // id 8 and local_id 8 are different records on purpose.
+        ("ssh_configs", [
+            [("id", 7), ("port", nil)],
+            [("local_id", 8), ("port", 2200), ("identity", link(nil, 31))],
+            [("id", 8), ("port", 1111)],
+            [("id", 9), ("port", 2022)]
+        ]),
+        ("ssh_config_identities", [[("ssh_config", link(7, nil)), ("identity", link(30, nil))]]),
+        ("ssh_identities", [
+            [("id", 30), ("username", enc("deploy")), ("password", enc("s3cret-pass"))],
+            [("local_id", 31), ("username", enc("deploy")), ("password", nil), ("ssh_key", link(40, nil))]
+        ]),
+        ("keys", [[("id", 40), ("public_key", enc("ssh-ed25519 AAAATESTKEY user@mac")), ("passphrase", enc("key-phrase"))]])
+    ], deletedHostRow: 2)
+}
+
+record(runTest("TermiusLocalImporter joins hosts, groups, ports, passwords & skips deleted rows") {
+    let folder = try termiusTestDatabase()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let result = try TermiusLocalImporter.load(databaseURL: folder, key: Data(0..<32), sshDirectory: folder)
+    try assertEqual(result.sessions.map(\.profile.name), ["DB Local", "Web Prod"])
+    try assertEqual(result.skipped, 1) // Telnet-only host
+    try assertEqual(result.sessions.count(where: \.needsKeyFile), 1)
+    let db = result.sessions[0].profile, web = result.sessions[1].profile
+    try assertEqual(db.host, "192.168.1.1")
+    try assertEqual(db.port, 2200)
+    try assertEqual(db.group, "Termius")
+    try assertEqual(db.authMethod, .sshAgent)
+    try assertEqual(web.host, "10.0.0.5")
+    try assertEqual(web.port, 2022) // inherited from the parent group
+    try assertEqual(web.username, "deploy")
+    try assertEqual(web.group, "Production / EU")
+    try assertEqual(web.authMethod, .password)
+    try assertEqual(result.sessions[1].secret, "s3cret-pass")
+})
+
+record(runTest("TermiusLocalImporter reuses a matching key file in ~/.ssh") {
+    let folder = try termiusTestDatabase()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let ssh = folder.appendingPathComponent("ssh")
+    try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
+    try Data("test".utf8).write(to: ssh.appendingPathComponent("id_test"))
+    try Data("ssh-ed25519 AAAATESTKEY other-comment\n".utf8).write(to: ssh.appendingPathComponent("id_test.pub"))
+    let result = try TermiusLocalImporter.load(databaseURL: folder, key: Data(0..<32), sshDirectory: ssh)
+    try assertEqual(result.sessions.count(where: \.needsKeyFile), 0)
+    guard case .privateKey(let path) = result.sessions[0].profile.authMethod else {
+        throw MacSCPError.operationFailed(operation: "test", message: "expected a private key")
+    }
+    try assertEqual(URL(fileURLWithPath: path).lastPathComponent, "id_test")
+    try assertEqual(result.sessions[0].secret, "key-phrase")
+})
+
+record(runTest("TermiusLocalImporter rejects a wrong key and an unknown format") {
+    let folder = try termiusTestDatabase()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var failures = 0
+    do { _ = try TermiusLocalImporter.load(databaseURL: folder, key: Data(1..<33)) } catch TermiusImportError.unsupportedFormat { failures += 1 }
+    try Data([1, 2, 3]).write(to: folder.appendingPathComponent("000002.ldb"))
+    do { _ = try TermiusLocalImporter.load(databaseURL: folder, key: Data(0..<32)) } catch TermiusImportError.unsupportedFormat { failures += 1 }
+    try assertEqual(failures, 2)
+})
+
 record(runTest("WinSCPImporter parses WinSCP.ini groups & protocols") {
     let ini = """
     [Sessions\\Default%20Settings]
@@ -738,6 +907,35 @@ record(runTest("HostDeviceIcon backward-compatible JSON decode & resolve heurist
 
     let rtrProfile = ConnectionProfile(name: "MikroTik GW", protocolType: .ssh, host: "192.168.1.1")
     try assertEqual(HostDeviceIcon.resolve(for: rtrProfile), .router)
+})
+
+record(runTest("ImportPlan counts only hosts that will be written") {
+    func item(_ name: String, _ host: String) -> ImportedSession {
+        ImportedSession(profile: ConnectionProfile(name: name, host: host, username: "deploy"), source: .termius)
+    }
+    let saved = item("web", "203.0.113.1")
+    let fresh = item("db", "203.0.113.2")
+    let repeated = item("DB", "203.0.113.2")
+    let items = [saved, fresh, repeated]
+    let all = Set(items.map(\.id))
+
+    let skipping = ImportPlan(items: items, selectedIDs: all, existing: [saved.profile], skipDuplicates: true)
+    try assertEqual(skipping.sessions.map(\.id), [fresh.id])
+    try assertEqual(skipping.alreadyAddedIDs, [saved.id, repeated.id])
+    try assertEqual(skipping.skipped, 2)
+    try assertEqual(skipping.replacing, 0)
+
+    let replacing = ImportPlan(items: items, selectedIDs: all, existing: [saved.profile], skipDuplicates: false)
+    try assertEqual(replacing.sessions.count, 2)
+    try assertEqual(replacing.replacing, 1)
+    try assertEqual(replacing.skipped, 0)
+
+    let allSaved = ImportPlan(items: items, selectedIDs: all, existing: items.map(\.profile), skipDuplicates: true)
+    try assertEqual(allSaved.sessions.count, 0)
+    try assertEqual(allSaved.alreadyAddedIDs.count, 3)
+
+    let none = ImportPlan(items: items, selectedIDs: [], existing: [], skipDuplicates: true)
+    try assertEqual(none.sessions.count, 0)
 })
 
 print("Results: \(passed) passed, \(failed) failed.")
