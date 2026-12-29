@@ -57,7 +57,7 @@ When you connect using the **`SSH Terminal`** protocol, NiscalaSCP hides the Loc
 - **Double-Click to Edit / Preview**: Double-clicking any **Local** file opens it in your default macOS app. Double-clicking any **Remote** file downloads it to a temp folder, opens it in your default editor/preview app, and automatically uploads changes on save.
 - **Drag & Drop**: Drag files between **Local ↔ Remote** or directly from **macOS Finder** into the Remote pane — or drop directly onto a specific folder row to transfer inside that folder.
 - **Conflict Resolution**: When a destination file already exists, choose **Overwrite**, **Skip**, **Keep Both (Auto-Rename)**, or **Overwrite if Newer** (with *Apply to all* support).
-- **Transfer Queue**: View live speed (`MB/s`), `ETA`, **Pause/Resume** (byte-offset resume on SFTP & FTP), adjust parallel concurrency (`1x–4x`), or set a bandwidth cap (`512 KB/s` – `10 MB/s`).
+- **Unified `Activity` Tab**: Monitor live Upload/Download progress (`MB/s`, `ETA`, **Pause/Resume**, `1x–4x` concurrency, bandwidth cap) alongside **Compress / Extract** archive operations (live file-by-file streaming progress bar for `.tar.gz`/`.zip`, elapsed time, and `Done`/`Failed` status). Filter by **All**, **Transfers**, or **Archives**.
 - **Inline Bottom-Drawer File Editor & Preview**: Switch the bottom drawer to the **`Preview`** tab (or right-click any file → **Preview in Bottom Panel**) to inspect and edit **Local or Remote** files directly inside NiscalaSCP:
   - **Code & Config Editor**: Native AppKit `NSTextView` with a left **line-number gutter**, active-line highlight, **Save (`⌘S`)** directly to Local disk or **Save & Upload** back to Remote, find bar (`⌘F`), undo/redo, persistent **Wrap** toggle, and unsaved-changes confirmation (`Save` / `Discard` / `Cancel`).
   - **Read-Only Guard**: Valid UTF-8 text/config files up to 512 KB are editable inline; larger/truncated files open read-only so saving never truncates data.
@@ -80,7 +80,20 @@ When you connect using the **`SSH Terminal`** protocol, NiscalaSCP hides the Loc
 
 ![NiscalaSCP Dark Mode](screenshots/main-dark.png)
 
-## 7. Built-in Help & Auto-Updates
+## 7. Built-in Sysadmin `Tools` Menu
+
+Open **`Tools`** from the toolbar or the macOS menu bar to access all 9 utilities:
+- **TFTP Server** — Built-in RFC 1350/2348 UDP server (port `6969` default / `69` with `sudo`).
+- **DHCP Server** — RFC 2131/2132 UDP server with active IPv4 interface selector, IP pool, Active Leases, Static Reservations (`MAC → IP`), and PXE Option 66/67 (port `1067` default / `67` with `sudo`).
+- **Syslog Receiver** — RFC 3164/5424 UDP listener (`5514` default / `514` with `sudo`), ANSI-sanitized, severity/keyword filters, and `.log` export.
+- **Serial Console (RS-232 / USB-to-Serial)** — Connect to `/dev/cu.*` switch/router console ports (`9600–230400` baud, 8N1) directly in `SwiftTerm`.
+- **Network Diagnostics** — `Ping`, `Traceroute`, `TCP Port Check`, and `DNS Lookup` with strict anti-injection validation.
+- **Subnet / CIDR Calculator** — IPv4 network, broadcast, usable range, netmask, **wildcard mask**, binary mask, and subnet splitter.
+- **HTTP / SSL Certificate Inspector** — TLS chain, expiry countdown, SHA-256 fingerprint, and HTTP status.
+- **SSH Key Manager** — List `~/.ssh/*.pub` with SHA-256 fingerprints, generate `ed25519` / `RSA-4096` (`0600` permissions), and deploy via `ssh-copy-id`.
+- **Wake-on-LAN (WoL)** — Send 102-byte UDP Magic Packets (also available via right-click **Wake Host (WoL)** on hosts with a saved MAC address).
+
+## 8. Built-in Help & Auto-Updates
 
 - Press **`⌘?`** (or click **`?`** in the toolbar) to open the searchable **In-App Help Center**.
 - NiscalaSCP automatically checks GitHub Releases on launch (or manually via **NiscalaSCP → Check for Updates…**), verifies SHA-256 checksums, swaps the app bundle, and relaunches automatically.

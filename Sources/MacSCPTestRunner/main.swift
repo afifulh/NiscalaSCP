@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MacSCPCore
 
@@ -936,6 +937,204 @@ record(runTest("ImportPlan counts only hosts that will be written") {
 
     let none = ImportPlan(items: items, selectedIDs: [], existing: [], skipDuplicates: true)
     try assertEqual(none.sessions.count, 0)
+})
+
+record(runTest("ArchiveActivityItem lifecycle & terminal state") {
+    var item = ArchiveActivityItem(kind: .compress, archiveName: "backup.tar.gz", remotePath: "/var/www", detail: "2 item(s) • tar.gz")
+    try assertTrue(!item.status.isTerminal)
+    item.status = .completed
+    item.finishedAt = item.startedAt.addingTimeInterval(1.5)
+    try assertTrue(item.status.isTerminal)
+    try assertEqual(item.status.label, "Done")
+    try assertTrue((item.durationSeconds ?? 0) >= 1.4)
+})
+
+record(runTest("SubnetCalculator CIDR, wildcard mask, /31 edge case & split") {
+    guard let calc = SubnetCalculator.calculate(cidr: "10.10.101.10/24") else {
+        throw TestFailure(message:"Expected valid calculation")
+    }
+    try assertEqual(calc.networkAddress, "10.10.101.0")
+    try assertEqual(calc.broadcastAddress, "10.10.101.255")
+    try assertEqual(calc.firstUsableIP, "10.10.101.1")
+    try assertEqual(calc.lastUsableIP, "10.10.101.254")
+    try assertEqual(calc.subnetMask, "255.255.255.0")
+    try assertEqual(calc.wildcardMask, "0.0.0.255")
+    try assertEqual(calc.usableHosts, 254)
+    try assertTrue(calc.isPrivate)
+
+    guard let p2p = SubnetCalculator.calculate(cidr: "10.0.0.0/31") else {
+        throw TestFailure(message:"Expected valid /31 calculation")
+    }
+    try assertEqual(p2p.usableHosts, 2)
+
+    let splits = SubnetCalculator.split(cidr: "192.168.1.0/24", intoPrefix: 26)
+    try assertEqual(splits.count, 4)
+    try assertEqual(splits[0].cidr, "192.168.1.0/26")
+    try assertEqual(splits[3].cidr, "192.168.1.192/26")
+
+    try assertTrue(SubnetCalculator.calculate(cidr: "999.1.1.1/24") == nil)
+    try assertTrue(SubnetCalculator.calculate(cidr: "10.0.0.1/33") == nil)
+})
+
+record(runTest("WakeOnLAN MAC parsing & 102-byte Magic Packet") {
+    let packet = try WakeOnLAN.buildMagicPacket(mac: "AA-BB-CC-DD-EE-FF")
+    try assertEqual(packet.count, 102)
+    try assertEqual(Array(packet.prefix(6)), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
+    try assertEqual(Array(packet[6..<12]), [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF])
+    try assertEqual(Array(packet[96..<102]), [0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF])
+
+    try assertTrue(WakeOnLAN.parseMAC("aabb.ccdd.eeff") != nil)
+    try assertTrue(WakeOnLAN.parseMAC("not-a-mac") == nil)
+})
+
+record(runTest("DHCPPacket RFC 2131 round-trip & malformed rejection") {
+    let orig = DHCPPacket(
+        op: 2,
+        xid: 0x12345678,
+        yiaddr: SubnetCalculator.parseIPv4("192.168.10.105")!,
+        chaddr: [0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02],
+        messageType: .offer,
+        serverIdentifier: SubnetCalculator.parseIPv4("192.168.10.1")!,
+        subnetMask: SubnetCalculator.parseIPv4("255.255.255.0")!,
+        router: SubnetCalculator.parseIPv4("192.168.10.1")!,
+        dnsServers: [SubnetCalculator.parseIPv4("1.1.1.1")!],
+        leaseTime: 3600,
+        tftpServerName: "192.168.10.1",
+        bootfileName: "pxelinux.0"
+    )
+    let encoded = orig.encode()
+    guard let decoded = DHCPPacket.decode(from: encoded) else {
+        throw TestFailure(message:"Failed to decode DHCPPacket")
+    }
+    try assertEqual(decoded.xid, orig.xid)
+    try assertEqual(decoded.yiaddr, orig.yiaddr)
+    try assertEqual(decoded.macAddressString, "DE:AD:BE:EF:01:02")
+    try assertEqual(decoded.messageType, .offer)
+    try assertEqual(decoded.tftpServerName, "192.168.10.1")
+    try assertEqual(decoded.bootfileName, "pxelinux.0")
+
+    // Truncated / bad cookie must return nil safely
+    try assertTrue(DHCPPacket.decode(from: Data(repeating: 0, count: 100)) == nil)
+    try assertTrue(DHCPPacket.decode(from: Data(repeating: 0, count: 300)) == nil)
+})
+
+record(runTest("DHCPServer end-to-end loopback DISCOVER -> OFFER -> REQUEST -> ACK") {
+    // Bind ephemeral client UDP socket first to receive server replies
+    let clientFD = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+    guard clientFD >= 0 else { throw TestFailure(message:"Failed to create client UDP socket") }
+    defer { Darwin.close(clientFD) }
+
+    var tv = timeval(tv_sec: 2, tv_usec: 0)
+    Darwin.setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+    var cAddr = sockaddr_in()
+    cAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    cAddr.sin_family = sa_family_t(AF_INET)
+    cAddr.sin_port = 0
+    inet_pton(AF_INET, "127.0.0.1", &cAddr.sin_addr)
+    let cBind = withUnsafePointer(to: &cAddr) { p in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(clientFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+    }
+    try assertEqual(cBind, 0)
+    var boundClient = sockaddr_in()
+    var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &boundClient) { p in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.getsockname(clientFD, $0, &boundLen) }
+    }
+    let clientPort = UInt16(bigEndian: boundClient.sin_port)
+
+    let server = DHCPServer()
+    defer { server.stop() }
+    let cfg = DHCPServerConfig(
+        serverIP: "192.168.50.1",
+        listenPort: 0,
+        replyPort: clientPort,
+        replyHostOverride: "127.0.0.1",
+        poolStart: "192.168.50.100",
+        poolEnd: "192.168.50.110",
+        staticReservations: [DHCPStaticReservation(macAddress: "00:11:22:33:44:55", ipAddress: "192.168.50.42", label: "core-sw")]
+    )
+    try server.start(config: cfg) { _, _ in }
+
+    var srvAddr = sockaddr_in()
+    srvAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    srvAddr.sin_family = sa_family_t(AF_INET)
+    srvAddr.sin_port = server.boundPort.bigEndian
+    inet_pton(AF_INET, "127.0.0.1", &srvAddr.sin_addr)
+
+    func sendAndRecv(_ pkt: DHCPPacket) throws -> DHCPPacket {
+        let data = pkt.encode()
+        _ = data.withUnsafeBytes { raw in
+            withUnsafePointer(to: &srvAddr) { p in
+                p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.sendto(clientFD, raw.baseAddress!, data.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
+        var buf = [UInt8](repeating: 0, count: 1500)
+        let n = Darwin.recv(clientFD, &buf, buf.count, 0)
+        guard n > 0, let resp = DHCPPacket.decode(from: Data(buf[0..<n])) else {
+            throw TestFailure(message:"Did not receive valid DHCP reply")
+        }
+        return resp
+    }
+
+    let mac: [UInt8] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55]
+    let offer = try sendAndRecv(DHCPPacket(op: 1, xid: 0xABCD, chaddr: mac, messageType: .discover, hostname: "core-sw"))
+    try assertEqual(offer.messageType, .offer)
+    try assertEqual(SubnetCalculator.formatIPv4(offer.yiaddr), "192.168.50.42")
+
+    let ack = try sendAndRecv(DHCPPacket(op: 1, xid: 0xABCD, chaddr: mac, messageType: .request, requestedIP: offer.yiaddr, serverIdentifier: offer.serverIdentifier, hostname: "core-sw"))
+    try assertEqual(ack.messageType, .ack)
+    try assertEqual(SubnetCalculator.formatIPv4(ack.yiaddr), "192.168.50.42")
+    try assertEqual(server.currentLeases().count, 1)
+})
+
+record(runTest("SyslogParser RFC 3164/5424 decoding & ANSI sanitization") {
+    let rfc3164 = "<35>Dec 29 16:00:01 core-sw sshd[123]: \u{001B}[31mFailed password\u{001B}[0m for root"
+    let msg1 = SyslogParser.parse(raw: rfc3164, sourceIP: "10.10.101.10")
+    try assertEqual(msg1.facility, 4) // auth
+    try assertEqual(msg1.severity, .error)
+    try assertEqual(msg1.hostname, "core-sw")
+    try assertEqual(msg1.message, "Failed password for root")
+
+    let rfc5424 = "<165>1 2026-12-29T16:00:00Z fw01 filterlog - - - blocked TCP"
+    let msg2 = SyslogParser.parse(raw: rfc5424, sourceIP: "10.10.101.1")
+    try assertEqual(msg2.severity, .notice)
+    try assertEqual(msg2.hostname, "fw01")
+    try assertEqual(msg2.tag, "filterlog")
+    try assertEqual(msg2.message, "blocked TCP")
+})
+
+record(runTest("NetworkDiagnostics strict hostname allowlist blocks injection") {
+    try assertEqual(NetworkDiagnostics.validateTarget("1.1.1.1"), "1.1.1.1")
+    try assertEqual(NetworkDiagnostics.validateTarget("core-sw.lan"), "core-sw.lan")
+    try assertTrue(NetworkDiagnostics.validateTarget("1.1.1.1; rm -rf /") == nil)
+    try assertTrue(NetworkDiagnostics.validateTarget("$(whoami)") == nil)
+    try assertTrue(NetworkDiagnostics.validateTarget("-f 1.1.1.1") == nil)
+    try assertTrue(NetworkDiagnostics.validateTarget("host|cat /etc/passwd") == nil)
+})
+
+record(runTest("SSHKeyManager key validation, generation & 0600 permissions") {
+    try assertTrue(SSHKeyManager.validatePublicKey("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyDataForTestingOnly1234567890 user@mac") != nil)
+    try assertTrue(SSHKeyManager.validatePublicKey("not-a-key\nrm -rf /") == nil)
+    try assertTrue(SSHKeyManager.validateKeyName("../evil") == nil)
+
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("NiscalaSSHKeyTest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let created = try SSHKeyManager.generateKey(name: "test_ed25519", type: .ed25519, comment: "test@mac", in: tmp)
+    try assertTrue(created.publicKeyContent.hasPrefix("ssh-ed25519 "))
+    let attrs = try FileManager.default.attributesOfItem(atPath: created.privateKeyPath)
+    let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+    try assertEqual(perms & 0o777, 0o600)
+})
+
+record(runTest("SerialPortScanner strict /dev/cu.* path allowlist") {
+    try assertTrue(SerialPortScanner.isAllowedDevicePath("/dev/cu.usbserial-1410"))
+    try assertTrue(SerialPortScanner.isAllowedDevicePath("/dev/cu.usbmodem101"))
+    try assertTrue(!SerialPortScanner.isAllowedDevicePath("/etc/passwd"))
+    try assertTrue(!SerialPortScanner.isAllowedDevicePath("/dev/cu.../etc/passwd"))
+    try assertTrue(!SerialPortScanner.isAllowedDevicePath("/dev/tty.usbserial"))
 })
 
 print("Results: \(passed) passed, \(failed) failed.")

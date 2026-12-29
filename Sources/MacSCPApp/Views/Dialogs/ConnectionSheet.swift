@@ -20,6 +20,7 @@ struct ConnectionSheet: View {
     @State private var protocolType: ProtocolType = .sftp
     @State private var deviceIcon: HostDeviceIcon = .auto
     @State private var customIconPath: String? = nil
+    @State private var macAddress = ""
     @State private var host = ""
     @State private var port = 22
     @State private var username = ""
@@ -579,6 +580,11 @@ struct ConnectionSheet: View {
                                 TextField("/", text: $initialRemotePath)
                                     .connectionFieldBox()
                             }
+                            Divider()
+                            fieldRow("MAC (WoL)") {
+                                TextField("Optional (AA:BB:CC:DD:EE:FF)", text: $macAddress)
+                                    .connectionFieldBox()
+                            }
                         }
 
                         if protocolType == .sftp || protocolType == .scp || protocolType == .ssh {
@@ -799,6 +805,7 @@ struct ConnectionSheet: View {
             allowLegacySSH: allowLegacySSH,
             deviceIcon: deviceIcon,
             customIconPath: customIconPath,
+            macAddress: macAddress.trimmingCharacters(in: .whitespacesAndNewlines),
             lastConnectedAt: appState.profiles.first(where: { $0.id == selectedProfileID })?.lastConnectedAt
         )
     }
@@ -821,6 +828,7 @@ struct ConnectionSheet: View {
         allowLegacySSH = p.allowLegacySSH
         deviceIcon = p.deviceIcon
         customIconPath = p.customIconPath
+        macAddress = p.macAddress
         pmTestResult = nil
 
         if let source = p.passwordSource, source.provider != .localVault {
@@ -870,6 +878,7 @@ struct ConnectionSheet: View {
         allowLegacySSH = false
         deviceIcon = .auto
         customIconPath = nil
+        macAddress = ""
         initialRemotePath = "/"
         s3AccessKeyId = ""
         s3Bucket = ""

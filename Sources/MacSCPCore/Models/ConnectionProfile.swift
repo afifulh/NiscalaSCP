@@ -314,6 +314,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var allowLegacySSH: Bool
     public var deviceIcon: HostDeviceIcon
     public var customIconPath: String?
+    public var macAddress: String
     public var lastConnectedAt: Date?
 
     public init(
@@ -339,6 +340,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         allowLegacySSH: Bool = false,
         deviceIcon: HostDeviceIcon = .auto,
         customIconPath: String? = nil,
+        macAddress: String = "",
         lastConnectedAt: Date? = nil
     ) {
         self.id = id
@@ -363,13 +365,14 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.allowLegacySSH = allowLegacySSH
         self.deviceIcon = deviceIcon
         self.customIconPath = customIconPath
+        self.macAddress = macAddress
         self.lastConnectedAt = lastConnectedAt
     }
 
     // Backward-compatible decoder so existing profiles.json without newer fields still load cleanly
     private enum CodingKeys: String, CodingKey {
         case id, name, group, protocolType, host, port, username, authMethod
-        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource, jumpHost, sshTunnels, isNetworkDevice, isWindowsHost, allowLegacySSH, deviceIcon, customIconPath, lastConnectedAt
+        case initialRemotePath, initialLocalPath, ftpTLSMode, useHTTPS, allowInsecureCerts, favoriteRemotePaths, passwordSource, jumpHost, sshTunnels, isNetworkDevice, isWindowsHost, allowLegacySSH, deviceIcon, customIconPath, macAddress, lastConnectedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -396,6 +399,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.allowLegacySSH = try c.decodeIfPresent(Bool.self, forKey: .allowLegacySSH) ?? false
         self.deviceIcon = try c.decodeIfPresent(HostDeviceIcon.self, forKey: .deviceIcon) ?? .auto
         self.customIconPath = try c.decodeIfPresent(String.self, forKey: .customIconPath)
+        self.macAddress = try c.decodeIfPresent(String.self, forKey: .macAddress) ?? ""
         self.lastConnectedAt = try c.decodeIfPresent(Date.self, forKey: .lastConnectedAt)
     }
 

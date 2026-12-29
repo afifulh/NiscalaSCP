@@ -198,12 +198,6 @@ struct NiscalaSCPApplication: App {
 
                 Divider()
 
-                Button("Built-in TFTP Server…") {
-                    appState.showTFTPServerSheet = true
-                }
-
-                Divider()
-
                 Button("Synchronize Directories…") {
                     appState.showSynchronizeSheet = true
                 }
@@ -260,6 +254,42 @@ struct NiscalaSCPApplication: App {
                 Divider()
 
                 Toggle("Restore Last Session on Launch", isOn: $appState.restoreLastSession)
+            }
+
+            CommandMenu("Tools") {
+                Button("TFTP Server…") {
+                    appState.showTFTPServerSheet = true
+                }
+                Button("DHCP Server…") {
+                    appState.showDHCPServerSheet = true
+                }
+                Button("Syslog Receiver…") {
+                    appState.showSyslogServerSheet = true
+                }
+
+                Divider()
+
+                Button("Serial Console (RS-232)…") {
+                    appState.showSerialConsoleSheet = true
+                }
+                Button("Network Diagnostics…") {
+                    appState.showNetworkDiagnosticsSheet = true
+                }
+                Button("Subnet / CIDR Calculator…") {
+                    appState.showSubnetCalculatorSheet = true
+                }
+                Button("HTTP / SSL Certificate Inspector…") {
+                    appState.showSSLInspectorSheet = true
+                }
+
+                Divider()
+
+                Button("SSH Key Manager…") {
+                    appState.showSSHKeyManagerSheet = true
+                }
+                Button("Wake-on-LAN…") {
+                    appState.showWakeOnLANSheet = true
+                }
             }
 
             CommandMenu("Appearance") {

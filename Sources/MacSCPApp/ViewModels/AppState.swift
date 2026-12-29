@@ -11,7 +11,7 @@ public enum ActivePane: Sendable {
 
 public enum BottomDrawerTab: String, CaseIterable, Identifiable, Sendable {
     case terminal = "Terminal"
-    case queue = "Transfer Queue"
+    case activity = "Activity"
     case preview = "Preview"
     case logs = "Log"
     public var id: String { rawValue }
@@ -218,6 +218,14 @@ public final class AppState {
     public var showAboutSheet = false
     public var showHelpSheet = false
     public var showTFTPServerSheet = false
+    public var showDHCPServerSheet = false
+    public var showSyslogServerSheet = false
+    public var showSerialConsoleSheet = false
+    public var showNetworkDiagnosticsSheet = false
+    public var showSubnetCalculatorSheet = false
+    public var showWakeOnLANSheet = false
+    public var showSSHKeyManagerSheet = false
+    public var showSSLInspectorSheet = false
     public var showBottomDrawer = true
     public var bottomDrawerTab: BottomDrawerTab = .terminal
     public var errorMessage: String?
@@ -230,6 +238,33 @@ public final class AppState {
     public var tftpServerAllowWrite = false
     public var tftpServerEvents: [TFTPServerEvent] = []
     private let tftpServer = TFTPServer()
+
+    // Built-in DHCP Server State
+    public var isDHCPServerRunning = false
+    public var dhcpBoundPort: UInt16 = 67
+    public var dhcpServerIP: String = "192.168.10.1"
+    public var dhcpListenPort: Int = 1067
+    public var dhcpPoolStart: String = "192.168.10.100"
+    public var dhcpPoolEnd: String = "192.168.10.200"
+    public var dhcpSubnetMask: String = "255.255.255.0"
+    public var dhcpRouter: String = "192.168.10.1"
+    public var dhcpDNS: String = "1.1.1.1, 8.8.8.8"
+    public var dhcpLeaseSeconds: Int = 3600
+    public var dhcpEnablePXE: Bool = false
+    public var dhcpBootServer: String = ""
+    public var dhcpBootFilename: String = "pxelinux.0"
+    public var dhcpStaticReservations: [DHCPStaticReservation] = []
+    public var dhcpLeases: [DHCPLease] = []
+    public var dhcpEvents: [DHCPServerEvent] = []
+    private let dhcpServer = DHCPServer()
+
+    // Built-in Syslog Receiver State
+    public var isSyslogServerRunning = false
+    public var syslogBoundPort: UInt16 = 5514
+    public var syslogListenPort: Int = 5514
+    public var syslogPaused = false
+    public var syslogMessages: [SyslogMessage] = []
+    private let syslogServer = SyslogServer()
 
     // Dialog State
     public var pendingNewFolderPane: ActivePane?
@@ -265,9 +300,28 @@ public final class AppState {
     private var bitwardenSessionToken: String?
     private var keepassMasterPasswords: [String: String] = [:]
 
-    // Transfer Queue, Updater & Logs
+    // Activity (Transfer Queue + Archive Ops), Updater & Logs
     public var transferQueue: [TransferItem] = []
+    public var archiveActivities: [ArchiveActivityItem] = []
     public var logs: [LogEntry] = []
+
+    public var runningArchiveActivity: ArchiveActivityItem? {
+        archiveActivities.first { $0.status == .running }
+    }
+
+    public var activeActivityCount: Int {
+        let activeTransfers = transferQueue.filter { $0.status == .running || $0.status == .queued }.count
+        let activeArchives = archiveActivities.filter { $0.status == .running }.count
+        return activeTransfers + activeArchives
+    }
+
+    public var totalActivityCount: Int {
+        transferQueue.count + archiveActivities.count
+    }
+
+    public var anyServerToolRunning: Bool {
+        isTFTPServerRunning || isDHCPServerRunning || isSyslogServerRunning
+    }
     public let updater = GitHubUpdater()
 
     private var transferContexts: [UUID: QueuedTransferContext] = [:]
@@ -1000,6 +1054,10 @@ public final class AppState {
         keepassMasterPasswords.removeAll()
         tftpServer.stop()
         isTFTPServerRunning = false
+        dhcpServer.stop()
+        isDHCPServerRunning = false
+        syslogServer.stop()
+        isSyslogServerRunning = false
         for (_, task) in runningTasks {
             task.cancel()
         }
@@ -1043,6 +1101,109 @@ public final class AppState {
         tftpServer.stop()
         isTFTPServerRunning = false
         log("Built-in TFTP Server stopped.")
+    }
+
+    // MARK: - Built-in DHCP Server
+
+    public func startDHCPServer() {
+        let port = UInt16(clamping: max(1, min(65535, dhcpListenPort)))
+        let dnsList = dhcpDNS
+            .split(whereSeparator: { $0 == "," || $0 == " " })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        let config = DHCPServerConfig(
+            serverIP: dhcpServerIP.trimmingCharacters(in: .whitespacesAndNewlines),
+            listenPort: port,
+            replyPort: 68,
+            poolStart: dhcpPoolStart.trimmingCharacters(in: .whitespacesAndNewlines),
+            poolEnd: dhcpPoolEnd.trimmingCharacters(in: .whitespacesAndNewlines),
+            subnetMask: dhcpSubnetMask.trimmingCharacters(in: .whitespacesAndNewlines),
+            router: dhcpRouter.trimmingCharacters(in: .whitespacesAndNewlines),
+            dnsServers: dnsList,
+            leaseSeconds: UInt32(max(60, min(86400 * 30, dhcpLeaseSeconds))),
+            bootServer: dhcpEnablePXE ? dhcpBootServer.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            bootFilename: dhcpEnablePXE ? dhcpBootFilename.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            staticReservations: dhcpStaticReservations
+        )
+        do {
+            try dhcpServer.start(config: config) { [weak self] event, leases in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.dhcpLeases = leases
+                    self.dhcpEvents.append(event)
+                    if self.dhcpEvents.count > 500 {
+                        self.dhcpEvents.removeFirst(self.dhcpEvents.count - 500)
+                    }
+                    self.log("DHCP [\(event.messageType)] \(event.macAddress) -> \(event.ipAddress): \(event.detail)")
+                }
+            }
+            isDHCPServerRunning = true
+            dhcpBoundPort = dhcpServer.boundPort
+            log("Built-in DHCP Server started on UDP :\(dhcpBoundPort) (pool \(config.poolStart)–\(config.poolEnd))")
+        } catch {
+            errorMessage = error.localizedDescription
+            log("DHCP Server start failed: \(error.localizedDescription)", level: "ERROR")
+        }
+    }
+
+    public func stopDHCPServer() {
+        dhcpServer.stop()
+        isDHCPServerRunning = false
+        log("Built-in DHCP Server stopped.")
+    }
+
+    // MARK: - Built-in Syslog Receiver
+
+    public func startSyslogServer() {
+        let port = UInt16(clamping: max(1, min(65535, syslogListenPort)))
+        do {
+            try syslogServer.start(port: port) { [weak self] msg in
+                Task { @MainActor in
+                    guard let self, !self.syslogPaused else { return }
+                    self.syslogMessages.append(msg)
+                    if self.syslogMessages.count > 1000 {
+                        self.syslogMessages.removeFirst(self.syslogMessages.count - 1000)
+                    }
+                }
+            }
+            isSyslogServerRunning = true
+            syslogBoundPort = syslogServer.boundPort
+            log("Syslog Receiver started on UDP :\(syslogBoundPort)")
+        } catch {
+            errorMessage = error.localizedDescription
+            log("Syslog Receiver start failed: \(error.localizedDescription)", level: "ERROR")
+        }
+    }
+
+    public func stopSyslogServer() {
+        syslogServer.stop()
+        isSyslogServerRunning = false
+        log("Syslog Receiver stopped.")
+    }
+
+    // MARK: - Wake-on-LAN & SSH Public Key Deploy
+
+    public func wakeHost(mac: String, broadcast: String = "255.255.255.255", port: UInt16 = 9) {
+        do {
+            try WakeOnLAN.send(mac: mac, broadcastAddress: broadcast, port: port)
+            infoBannerMessage = "Sent Wake-on-LAN Magic Packet to \(mac)"
+            log("Sent Wake-on-LAN packet to \(mac) via \(broadcast):\(port)")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func deploySSHPublicKey(_ rawPublicKey: String) async throws {
+        guard let validKey = SSHKeyManager.validatePublicKey(rawPublicKey) else {
+            throw SSHKeyManagerError.invalidPublicKey
+        }
+        guard let client = activeTab.client, activeTab.isConnected else {
+            throw MacSCPError.notConnected
+        }
+        let quotedKey = PathUtilities.posixShellQuote(validKey)
+        let cmd = "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF \(quotedKey) ~/.ssh/authorized_keys || printf '%s\\n' \(quotedKey) >> ~/.ssh/authorized_keys)"
+        _ = try await client.executeShellCommand(cmd)
+        log("Deployed SSH public key to \(activeTab.title)")
     }
 
     public func downloadDirectSCP(remotePath: String) {
@@ -1237,17 +1398,59 @@ public final class AppState {
         let quotedNames = entries.map { PathUtilities.posixShellQuote($0.name) }.joined(separator: " ")
 
         let cmd = format == "zip"
-            ? "cd \(quotedParent) && zip -r \(quotedArchive) \(quotedNames)"
-            : "cd \(quotedParent) && tar -czf \(quotedArchive) \(quotedNames)"
+            ? "cd \(quotedParent) && zip -r \(quotedArchive) \(quotedNames) 2>&1"
+            : "cd \(quotedParent) && tar -czvf \(quotedArchive) \(quotedNames) 2>&1"
+
+        let activity = ArchiveActivityItem(
+            kind: .compress,
+            archiveName: archiveName,
+            remotePath: parentDir,
+            detail: "\(entries.count) item(s) • \(format == "zip" ? "zip" : "tar.gz")",
+            totalItems: entries.count
+        )
+        archiveActivities.append(activity)
+        if !showBottomDrawer {
+            showBottomDrawer = true
+            bottomDrawerTab = .activity
+        } else if bottomDrawerTab != .terminal {
+            bottomDrawerTab = .activity
+        }
 
         Task { [weak self] in
             guard let self else { return }
+
+            // Count exact total files/folders to compress for accurate 0% -> 100% progress
+            if let countOut = try? await client.executeShellCommand("cd \(quotedParent) && find \(quotedNames) 2>/dev/null | wc -l"),
+               let count = Int(countOut.trimmingCharacters(in: .whitespacesAndNewlines)),
+               count > 0,
+               let idx = self.archiveActivities.firstIndex(where: { $0.id == activity.id }) {
+                self.archiveActivities[idx].totalItems = count
+            }
+
             do {
                 self.log("Compressing \(entries.count) item(s) to \(archiveName)...")
-                _ = try await client.executeShellCommand(cmd)
+                _ = try await client.executeShellCommand(cmd) { [weak self] chunk in
+                    let newlineCount = chunk.utf8.filter { $0 == 0x0A }.count
+                    guard newlineCount > 0 else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              let idx = self.archiveActivities.firstIndex(where: { $0.id == activity.id }),
+                              self.archiveActivities[idx].status == .running else { return }
+                        self.archiveActivities[idx].itemsProcessed += newlineCount
+                    }
+                }
+                if let idx = self.archiveActivities.firstIndex(where: { $0.id == activity.id }) {
+                    self.archiveActivities[idx].itemsProcessed = self.archiveActivities[idx].totalItems
+                    self.archiveActivities[idx].status = .completed
+                    self.archiveActivities[idx].finishedAt = Date()
+                }
                 self.log("Created archive \(archiveName)")
                 await self.refreshRemote()
             } catch {
+                if let idx = self.archiveActivities.firstIndex(where: { $0.id == activity.id }) {
+                    self.archiveActivities[idx].status = .failed(error.localizedDescription)
+                    self.archiveActivities[idx].finishedAt = Date()
+                }
                 self.errorMessage = "Compress failed: \(error.localizedDescription)"
             }
         }
@@ -1262,19 +1465,39 @@ public final class AppState {
         let lower = entry.name.lowercased()
 
         let cmd: String
+        let formatLabel: String
         if lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tgz") {
             cmd = "cd \(quotedParent) && tar -xzf \(quotedFile)"
+            formatLabel = "tar.gz"
         } else if lower.hasSuffix(".tar.bz2") {
             cmd = "cd \(quotedParent) && tar -xjf \(quotedFile)"
+            formatLabel = "tar.bz2"
         } else if lower.hasSuffix(".tar.xz") {
             cmd = "cd \(quotedParent) && tar -xJf \(quotedFile)"
+            formatLabel = "tar.xz"
         } else if lower.hasSuffix(".tar") {
             cmd = "cd \(quotedParent) && tar -xf \(quotedFile)"
+            formatLabel = "tar"
         } else if lower.hasSuffix(".zip") {
             cmd = "cd \(quotedParent) && unzip -o \(quotedFile)"
+            formatLabel = "zip"
         } else {
             errorMessage = "Unsupported archive format: \(entry.name)"
             return
+        }
+
+        let activity = ArchiveActivityItem(
+            kind: .extract,
+            archiveName: entry.name,
+            remotePath: parentDir,
+            detail: formatLabel
+        )
+        archiveActivities.append(activity)
+        if !showBottomDrawer {
+            showBottomDrawer = true
+            bottomDrawerTab = .activity
+        } else if bottomDrawerTab != .terminal {
+            bottomDrawerTab = .activity
         }
 
         Task { [weak self] in
@@ -1282,9 +1505,17 @@ public final class AppState {
             do {
                 self.log("Extracting \(entry.name)...")
                 _ = try await client.executeShellCommand(cmd)
+                if let idx = self.archiveActivities.firstIndex(where: { $0.id == activity.id }) {
+                    self.archiveActivities[idx].status = .completed
+                    self.archiveActivities[idx].finishedAt = Date()
+                }
                 self.log("Extracted \(entry.name)")
                 await self.refreshRemote()
             } catch {
+                if let idx = self.archiveActivities.firstIndex(where: { $0.id == activity.id }) {
+                    self.archiveActivities[idx].status = .failed(error.localizedDescription)
+                    self.archiveActivities[idx].finishedAt = Date()
+                }
                 self.errorMessage = "Extract failed: \(error.localizedDescription)"
             }
         }
@@ -1657,6 +1888,7 @@ public final class AppState {
         for id in terminalIDs {
             transferContexts.removeValue(forKey: id)
         }
+        archiveActivities.removeAll { $0.status.isTerminal }
     }
 
     private func scheduleQueueWorkers() {

@@ -87,7 +87,10 @@ final class SSHSession {
         return nil
     }
 
-    func execCommand(_ command: String) throws -> (stdout: String, stderr: String, exitCode: Int32) {
+    func execCommand(
+        _ command: String,
+        onOutputChunk: (@Sendable (String) -> Void)? = nil
+    ) throws -> (stdout: String, stderr: String, exitCode: Int32) {
         guard let sess = session else { throw MacSCPError.notConnected }
         guard let channel = macscp_ssh_open_session(sess) else {
             throw MacSCPError.operationFailed(operation: "SSH Exec", message: lastErrorMessage() ?? "Unable to open SSH channel")
@@ -109,8 +112,12 @@ final class SSHSession {
         while true {
             let n = macscp_ssh_channel_read(channel, &buffer, buffer.count)
             if n > 0 {
-                buffer.withUnsafeBytes { raw in
-                    stdoutData.append(raw.bindMemory(to: UInt8.self).baseAddress!, count: Int(n))
+                let chunkData = buffer.withUnsafeBytes { raw in
+                    Data(bytes: raw.baseAddress!, count: Int(n))
+                }
+                stdoutData.append(chunkData)
+                if let onOutputChunk, let chunkStr = String(data: chunkData, encoding: .utf8) {
+                    onOutputChunk(chunkStr)
                 }
             } else {
                 break

@@ -242,12 +242,92 @@ struct MainWindowView: View {
                     Divider()
                 }
 
-                Button {
-                    appState.showTFTPServerSheet = true
+                Menu {
+                    Section("Network Servers") {
+                        Button {
+                            appState.showTFTPServerSheet = true
+                        } label: {
+                            Label(
+                                appState.isTFTPServerRunning
+                                    ? "TFTP Server (Running :\(String(appState.tftpBoundPort)))"
+                                    : "TFTP Server…",
+                                systemImage: "antenna.radiowaves.left.and.right"
+                            )
+                        }
+
+                        Button {
+                            appState.showDHCPServerSheet = true
+                        } label: {
+                            Label(
+                                appState.isDHCPServerRunning
+                                    ? "DHCP Server (Running :\(String(appState.dhcpBoundPort)))"
+                                    : "DHCP Server…",
+                                systemImage: "network"
+                            )
+                        }
+
+                        Button {
+                            appState.showSyslogServerSheet = true
+                        } label: {
+                            Label(
+                                appState.isSyslogServerRunning
+                                    ? "Syslog Receiver (Running :\(String(appState.syslogBoundPort)))"
+                                    : "Syslog Receiver…",
+                                systemImage: "tray.full"
+                            )
+                        }
+                    }
+
+                    Divider()
+
+                    Section("Console & Diagnostics") {
+                        Button {
+                            appState.showSerialConsoleSheet = true
+                        } label: {
+                            Label("Serial Console (RS-232)…", systemImage: "cable.connector.horizontal")
+                        }
+
+                        Button {
+                            appState.showNetworkDiagnosticsSheet = true
+                        } label: {
+                            Label("Network Diagnostics…", systemImage: "stethoscope")
+                        }
+
+                        Button {
+                            appState.showSubnetCalculatorSheet = true
+                        } label: {
+                            Label("Subnet / CIDR Calculator…", systemImage: "square.grid.3x3")
+                        }
+
+                        Button {
+                            appState.showSSLInspectorSheet = true
+                        } label: {
+                            Label("HTTP / SSL Inspector…", systemImage: "lock.shield")
+                        }
+                    }
+
+                    Divider()
+
+                    Section("Host Utilities") {
+                        Button {
+                            appState.showSSHKeyManagerSheet = true
+                        } label: {
+                            Label("SSH Key Manager…", systemImage: "key")
+                        }
+
+                        Button {
+                            appState.showWakeOnLANSheet = true
+                        } label: {
+                            Label("Wake-on-LAN…", systemImage: "power.circle")
+                        }
+                    }
                 } label: {
-                    Label("TFTP Server", systemImage: appState.isTFTPServerRunning ? "antenna.radiowaves.left.and.right.circle.fill" : "antenna.radiowaves.left.and.right")
+                    Label(
+                        "Tools",
+                        systemImage: appState.anyServerToolRunning ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver"
+                    )
                 }
-                .help(appState.isTFTPServerRunning ? "TFTP Server Running (UDP :\(String(appState.tftpBoundPort)))" : "Open Built-in TFTP Server")
+                .help("Sysadmin Tools (TFTP, DHCP, Syslog, Serial, Diagnostics, Subnet, SSL, SSH Keys, WoL)")
 
                 if !isFullScreenSSHTab {
                     Button {
@@ -348,6 +428,30 @@ struct MainWindowView: View {
         }
         .sheet(isPresented: $appState.showTFTPServerSheet) {
             TFTPServerSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showDHCPServerSheet) {
+            DHCPServerSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showSyslogServerSheet) {
+            SyslogServerSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showSerialConsoleSheet) {
+            SerialConsoleSheet()
+        }
+        .sheet(isPresented: $appState.showNetworkDiagnosticsSheet) {
+            NetworkDiagnosticsSheet()
+        }
+        .sheet(isPresented: $appState.showSubnetCalculatorSheet) {
+            SubnetCalculatorSheet()
+        }
+        .sheet(isPresented: $appState.showWakeOnLANSheet) {
+            WakeOnLANSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showSSHKeyManagerSheet) {
+            SSHKeyManagerSheet(appState: appState)
+        }
+        .sheet(isPresented: $appState.showSSLInspectorSheet) {
+            SSLInspectorSheet()
         }
         .sheet(item: $appState.pendingHostKeyPrompt) { prompt in
             HostKeyVerificationSheet(

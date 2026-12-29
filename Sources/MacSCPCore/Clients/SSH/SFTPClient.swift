@@ -309,7 +309,14 @@ public actor SFTPClient: RemoteFileSystem {
     }
 
     public func executeShellCommand(_ command: String) async throws -> String {
-        let res = try ssh.execCommand(command)
+        try await executeShellCommand(command) { _ in }
+    }
+
+    public func executeShellCommand(
+        _ command: String,
+        onOutputChunk: @escaping @Sendable (String) -> Void
+    ) async throws -> String {
+        let res = try ssh.execCommand(command, onOutputChunk: onOutputChunk)
         if res.exitCode != 0 {
             let msg = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw MacSCPError.operationFailed(operation: "Remote Command", message: msg.isEmpty ? "Exit code \(res.exitCode)" : msg)

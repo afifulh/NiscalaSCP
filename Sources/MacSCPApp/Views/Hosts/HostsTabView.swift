@@ -666,6 +666,11 @@ private func hostContextMenu(
     Button("Connect", action: onConnect)
     Button("Edit Host…", action: onEdit)
     Button("Duplicate Host", action: onDuplicate)
+    if !profile.macAddress.trimmingCharacters(in: .whitespaces).isEmpty {
+        Button("Wake Host (WoL)") {
+            try? WakeOnLAN.send(mac: profile.macAddress)
+        }
+    }
     Menu {
         HostIconPickerMenuItems(
             currentIcon: profile.deviceIcon,
