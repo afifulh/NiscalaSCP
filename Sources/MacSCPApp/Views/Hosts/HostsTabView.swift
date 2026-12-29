@@ -530,7 +530,11 @@ private struct HostGridCard: View {
                     lineWidth: isSelected ? 1.75 : 1
                 )
         )
-        .shadow(color: isHovering ? Color.black.opacity(0.08) : Color.black.opacity(0.03), radius: isHovering ? 6 : 2, y: 1)
+        .shadow(
+            color: (isHovering || isSelected) ? Color.black.opacity(0.06) : .clear,
+            radius: (isHovering || isSelected) ? 5 : 0,
+            y: 1
+        )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .onTapGesture { onEdit() }

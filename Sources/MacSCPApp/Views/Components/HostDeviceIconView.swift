@@ -128,12 +128,12 @@ struct HostIconPickerMenuItems: View {
         Button {
             onSelect(.auto)
         } label: {
-            Label(currentIcon == .auto ? "✓ Auto-Detect" : "Auto-Detect", systemImage: "sparkles")
+            Label("Auto-Detect", systemImage: currentIcon == .auto ? "checkmark" : "dot.scope")
         }
 
         if let onUploadCustom {
             Button(action: onUploadCustom) {
-                Label(currentIcon == .custom ? "✓ Upload Custom Image…" : "Upload Custom Image…", systemImage: "photo.badge.plus")
+                Label("Upload Custom Image…", systemImage: currentIcon == .custom ? "checkmark" : "photo.badge.plus")
             }
         }
 
@@ -144,7 +144,7 @@ struct HostIconPickerMenuItems: View {
                 Button {
                     onSelect(icon)
                 } label: {
-                    Label(currentIcon == icon ? "✓ \(icon.displayName)" : icon.displayName, systemImage: icon.symbolName)
+                    Label(icon.displayName, systemImage: currentIcon == icon ? "checkmark" : icon.symbolName)
                 }
             }
         } label: {
@@ -156,7 +156,7 @@ struct HostIconPickerMenuItems: View {
                 Button {
                     onSelect(icon)
                 } label: {
-                    Label(currentIcon == icon ? "✓ \(icon.displayName)" : icon.displayName, systemImage: icon.symbolName)
+                    Label(icon.displayName, systemImage: currentIcon == icon ? "checkmark" : icon.symbolName)
                 }
             }
         } label: {
@@ -168,7 +168,7 @@ struct HostIconPickerMenuItems: View {
                 Button {
                     onSelect(icon)
                 } label: {
-                    Label(currentIcon == icon ? "✓ \(icon.displayName)" : icon.displayName, systemImage: icon.symbolName)
+                    Label(icon.displayName, systemImage: currentIcon == icon ? "checkmark" : icon.symbolName)
                 }
             }
         } label: {

@@ -184,7 +184,7 @@ public enum HostDeviceIcon: String, Codable, CaseIterable, Identifiable, Sendabl
 
     public var symbolName: String {
         switch self {
-        case .auto: return "sparkles"
+        case .auto: return "dot.scope"
         case .custom: return "photo.fill"
         case .linux: return "terminal.fill"
         case .ubuntu: return "circle.hexagongrid.fill"

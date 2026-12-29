@@ -1028,7 +1028,7 @@ struct ConnectionSheet: View {
             do {
                 let length = try await appState.testPasswordManagerFetch(reference: ref)
                 pmTestSucceeded = true
-                pmTestResult = "✓ Secret retrieved (\(length) chars) — not stored on disk."
+                pmTestResult = "Secret retrieved (\(length) chars) — not stored on disk."
             } catch let pmErr as PasswordManagerError {
                 if case let .vaultLocked(provider, dbPath) = pmErr {
                     localUnlockPrompt = PendingVaultUnlockPrompt(
