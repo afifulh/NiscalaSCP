@@ -32,6 +32,8 @@ public final class GitHubUpdater {
     public static let repoOwner = "afifulh"
     public static let repoName = "NiscalaSCP"
     private static let skippedVersionKey = "niscalascp.skippedUpdateVersion"
+    private static let cachedETagKey = "niscalascp.updaterETag"
+    private static let cachedReleaseJSONKey = "niscalascp.updaterCachedReleaseJSON"
 
     public private(set) var state: UpdateState = .idle
     public private(set) var latestRelease: GitHubReleaseInfo?
@@ -65,6 +67,9 @@ public final class GitHubUpdater {
         var req = URLRequest(url: apiURL)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("NiscalaSCP/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+        if let etag = UserDefaults.standard.string(forKey: Self.cachedETagKey), !etag.isEmpty {
+            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
         req.timeoutInterval = 15
 
         do {
@@ -73,52 +78,117 @@ public final class GitHubUpdater {
                 state = .failed("Invalid HTTP response.")
                 return false
             }
+
+            if http.statusCode == 304,
+               let cachedData = UserDefaults.standard.data(forKey: Self.cachedReleaseJSONKey),
+               let info = Self.parseReleaseInfo(from: cachedData) {
+                return applyReleaseInfo(info, silent: silent)
+            }
+
             if http.statusCode == 404 {
                 state = silent ? .idle : .upToDate(current: currentVersionString)
                 return false
             }
+
+            if http.statusCode == 403 || http.statusCode == 429 {
+                // GitHub REST API rate-limited; fall back to HTML redirect check (no API quota used).
+                if let fallbackInfo = await checkViaRedirectFallback() {
+                    return applyReleaseInfo(fallbackInfo, silent: silent)
+                }
+                state = silent ? .idle : .failed("GitHub API rate limit reached (HTTP \(http.statusCode)). Please try again later.")
+                return false
+            }
+
             guard http.statusCode == 200 else {
                 state = silent ? .idle : .failed("GitHub API returned HTTP \(http.statusCode).")
                 return false
             }
 
-            let decoded = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
-            guard let remoteVer = SemVer(string: decoded.tag_name) else {
-                state = silent ? .idle : .failed("Unrecognized release tag: \(decoded.tag_name)")
+            if let etag = http.value(forHTTPHeaderField: "ETag") {
+                UserDefaults.standard.set(etag, forKey: Self.cachedETagKey)
+            }
+            UserDefaults.standard.set(data, forKey: Self.cachedReleaseJSONKey)
+
+            guard let info = Self.parseReleaseInfo(from: data) else {
+                state = silent ? .idle : .failed("Unrecognized release payload from GitHub.")
                 return false
             }
-
-            let zipAsset = decoded.assets.first {
-                $0.name.lowercased().hasSuffix(".zip") && $0.name.lowercased().contains("niscalascp")
-            } ?? decoded.assets.first { $0.name.lowercased().hasSuffix(".zip") }
-            let sumAsset = decoded.assets.first { $0.name.uppercased().contains("SHA256") }
-
-            let info = GitHubReleaseInfo(
-                tagName: decoded.tag_name,
-                version: remoteVer,
-                title: decoded.name ?? decoded.tag_name,
-                notes: decoded.body ?? "",
-                htmlURL: URL(string: decoded.html_url) ?? URL(string: "https://github.com/\(Self.repoOwner)/\(Self.repoName)/releases")!,
-                zipAssetURL: zipAsset.flatMap { URL(string: $0.browser_download_url) },
-                zipAssetName: zipAsset?.name,
-                checksumsURL: sumAsset.flatMap { URL(string: $0.browser_download_url) }
-            )
-            self.latestRelease = info
-
-            if remoteVer > currentVersion {
-                state = .updateAvailable(version: remoteVer.description)
-                if silent && isVersionSkipped(remoteVer.description) {
-                    return false
-                }
-                return true
-            } else {
-                state = silent ? .idle : .upToDate(current: currentVersionString)
-                return false
-            }
+            return applyReleaseInfo(info, silent: silent)
         } catch {
+            if let fallbackInfo = await checkViaRedirectFallback() {
+                return applyReleaseInfo(fallbackInfo, silent: silent)
+            }
             state = silent ? .idle : .failed(error.localizedDescription)
             return false
         }
+    }
+
+    private func applyReleaseInfo(_ info: GitHubReleaseInfo, silent: Bool) -> Bool {
+        self.latestRelease = info
+        if info.version > currentVersion {
+            state = .updateAvailable(version: info.version.description)
+            if silent && isVersionSkipped(info.version.description) {
+                return false
+            }
+            return true
+        } else {
+            state = silent ? .idle : .upToDate(current: currentVersionString)
+            return false
+        }
+    }
+
+    private static func parseReleaseInfo(from data: Data) -> GitHubReleaseInfo? {
+        guard let decoded = try? JSONDecoder().decode(GHReleaseDTO.self, from: data),
+              let remoteVer = SemVer(string: decoded.tag_name) else {
+            return nil
+        }
+
+        let zipAsset = decoded.assets.first {
+            $0.name.lowercased().hasSuffix(".zip") && $0.name.lowercased().contains("niscalascp")
+        } ?? decoded.assets.first { $0.name.lowercased().hasSuffix(".zip") }
+        let sumAsset = decoded.assets.first { $0.name.uppercased().contains("SHA256") }
+
+        return GitHubReleaseInfo(
+            tagName: decoded.tag_name,
+            version: remoteVer,
+            title: decoded.name ?? decoded.tag_name,
+            notes: decoded.body ?? "",
+            htmlURL: URL(string: decoded.html_url) ?? URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases")!,
+            zipAssetURL: zipAsset.flatMap { URL(string: $0.browser_download_url) },
+            zipAssetName: zipAsset?.name,
+            checksumsURL: sumAsset.flatMap { URL(string: $0.browser_download_url) }
+        )
+    }
+
+    /// Fallback that checks `/releases/latest` HTTP redirect to avoid unauthenticated API rate limits.
+    private func checkViaRedirectFallback() async -> GitHubReleaseInfo? {
+        guard let url = URL(string: "https://github.com/\(Self.repoOwner)/\(Self.repoName)/releases/latest") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        req.setValue("NiscalaSCP/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 12
+        guard let (_, response) = try? await URLSession.shared.data(for: req),
+              let finalURL = response.url,
+              finalURL.path.contains("/releases/tag/") else {
+            return nil
+        }
+        let tag = finalURL.lastPathComponent
+        guard let remoteVer = SemVer(string: tag) else { return nil }
+        let verStr = remoteVer.description
+        let baseDownload = "https://github.com/\(Self.repoOwner)/\(Self.repoName)/releases/download/\(tag)"
+        let zipName = "NiscalaSCP-\(verStr)-arm64.zip"
+        return GitHubReleaseInfo(
+            tagName: tag,
+            version: remoteVer,
+            title: "NiscalaSCP \(tag)",
+            notes: "Detected via GitHub Releases (API rate limit fallback). View full release notes on GitHub.",
+            htmlURL: finalURL,
+            zipAssetURL: URL(string: "\(baseDownload)/\(zipName)"),
+            zipAssetName: zipName,
+            checksumsURL: URL(string: "\(baseDownload)/SHA256SUMS.txt")
+        )
     }
 
     public func downloadAndInstall(onBeforeQuit: () -> Void) async {
