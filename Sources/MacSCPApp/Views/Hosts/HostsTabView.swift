@@ -64,7 +64,7 @@ struct HostsTabView: View {
     }
 
     var body: some View {
-        HSplitView {
+        HStack(spacing: 0) {
             VStack(spacing: 0) {
                 topToolbar
                 if let connectingMsg = appState.connectingStatusMessage {
@@ -159,21 +159,25 @@ struct HostsTabView: View {
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
 
             if showInspector {
+                Divider()
                 ConnectionSheet(
                     appState: appState,
                     initialProfileID: editingProfileID,
                     isEmbeddedInspector: true,
                     onCloseInspector: {
-                        withAnimation(.easeInOut(duration: 0.16)) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
                             showInspector = false
                         }
                     }
                 )
-                .frame(minWidth: 460, idealWidth: 500, maxWidth: 640, maxHeight: .infinity)
+                .frame(width: 480)
+                .frame(maxHeight: .infinity)
                 .background(MaterialTheme.surfaceCard)
                 .clipped()
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .clipped()
         .clipShape(RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius))
         .overlay(
             RoundedRectangle(cornerRadius: MaterialTheme.cornerRadius)
@@ -404,7 +408,7 @@ struct HostsTabView: View {
     private func openEditor(for id: UUID?) {
         editingProfileID = id
         if !showInspector {
-            withAnimation(.easeOut(duration: 0.12)) {
+            withAnimation(.easeInOut(duration: 0.22)) {
                 showInspector = true
             }
         }
@@ -501,22 +505,12 @@ private struct HostGridCard: View {
 
                 Spacer(minLength: 4)
 
-                if isConnecting {
-                    ProgressView()
-                        .controlSize(.small)
-                        .help("Connecting…")
-                } else {
-                    Button(action: onEdit) {
-                        Image(systemName: "pencil")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .background(MaterialTheme.surfaceContainerHigh, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(isHovering || isSelected ? 1 : 0.45)
-                    .help("Edit Host")
-                }
+                HostActionButtons(
+                    isConnecting: isConnecting,
+                    isHighlighted: isHovering || isSelected,
+                    onConnect: onConnect,
+                    onEdit: onEdit
+                )
             }
 
             HStack(spacing: 6) {
@@ -629,33 +623,12 @@ private struct HostListRow: View {
                     .lineLimit(1)
             }
 
-            HStack(spacing: 4) {
-                Button(action: onConnect) {
-                    if isConnecting {
-                        HStack(spacing: 4) {
-                            ProgressView()
-                                .controlSize(.mini)
-                            Text("Connecting…")
-                                .font(.caption.weight(.medium))
-                        }
-                    } else {
-                        Text("Connect")
-                            .font(.caption.weight(.medium))
-                    }
-                }
-                .controlSize(.small)
-                .buttonStyle(.bordered)
-                .disabled(isConnecting)
-
-                Button(action: onEdit) {
-                    Image(systemName: "pencil")
-                        .font(.caption)
-                }
-                .controlSize(.small)
-                .buttonStyle(.borderless)
-                .help("Edit Host")
-            }
-            .opacity(isHovering || isSelected ? 1 : 0.7)
+            HostActionButtons(
+                isConnecting: isConnecting,
+                isHighlighted: isHovering || isSelected,
+                onConnect: onConnect,
+                onEdit: onEdit
+            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -684,6 +657,76 @@ private struct HostListRow: View {
                 onUploadCustomIcon: onUploadCustomIcon
             )
         }
+    }
+}
+
+private struct HostActionButtons: View {
+    let isConnecting: Bool
+    let isHighlighted: Bool
+    let onConnect: () -> Void
+    let onEdit: () -> Void
+
+    @State private var isHoveringConnect = false
+    @State private var isHoveringEdit = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isConnecting {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 28, height: 28)
+                    .help("Connecting…")
+            } else {
+                Button(action: onConnect) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isHoveringConnect ? Color.white : MaterialTheme.onPrimaryContainer)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            isHoveringConnect ? MaterialTheme.primary : MaterialTheme.primaryContainer,
+                            in: Circle()
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(isHoveringConnect ? MaterialTheme.primary : Color.clear, lineWidth: 1)
+                        )
+                        .scaleEffect(isHoveringConnect ? 1.08 : 1.0)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isHoveringConnect = hovering
+                    }
+                }
+                .help("Connect")
+            }
+
+            Button(action: onEdit) {
+                Image(systemName: "pencil")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isHoveringEdit ? MaterialTheme.primary : .secondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        isHoveringEdit ? MaterialTheme.primary.opacity(0.16) : MaterialTheme.surfaceContainerHigh,
+                        in: Circle()
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(isHoveringEdit ? MaterialTheme.primary.opacity(0.45) : Color.clear, lineWidth: 1)
+                    )
+                    .scaleEffect(isHoveringEdit ? 1.08 : 1.0)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHoveringEdit = hovering
+                }
+            }
+            .help("Edit Host")
+        }
+        .opacity(isConnecting || isHighlighted || isHoveringConnect || isHoveringEdit ? 1 : 0.65)
     }
 }
 

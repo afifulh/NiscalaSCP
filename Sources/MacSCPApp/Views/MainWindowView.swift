@@ -569,9 +569,17 @@ struct MainWindowView: View {
         }
         .alert("Error", isPresented: Binding(
             get: { appState.errorMessage != nil },
-            set: { if !$0 { appState.errorMessage = nil } }
+            set: { newValue in
+                if !newValue {
+                    DispatchQueue.main.async {
+                        appState.errorMessage = nil
+                    }
+                }
+            }
         )) {
-            Button("OK") { appState.errorMessage = nil }
+            Button("OK") {
+                appState.errorMessage = nil
+            }
         } message: {
             Text(appState.errorMessage ?? "")
         }
