@@ -1,6 +1,6 @@
 cask "niscalascp" do
   version "2.0.4"
-  sha256 :no_check
+  sha256 "43e0c2b6f955cb1b65b6abf8016d8262df3bed017d3261855ed0d50672fa2315"
 
   url "https://github.com/afifulh/NiscalaSCP/releases/download/v#{version}/NiscalaSCP-#{version}-arm64.dmg"
   name "NiscalaSCP"

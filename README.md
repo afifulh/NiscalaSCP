@@ -1,10 +1,29 @@
 # NiscalaSCP
 
+[![Latest Release](https://img.shields.io/github/v/release/afifulh/NiscalaSCP?label=release&color=blue)](https://github.com/afifulh/NiscalaSCP/releases/latest)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)](https://github.com/afifulh/NiscalaSCP/releases/latest)
+[![Apple Silicon](https://img.shields.io/badge/arch-arm64-orange)](https://github.com/afifulh/NiscalaSCP/releases/latest)
+[![Swift 6](https://img.shields.io/badge/Swift-6-F05138)](https://www.swift.org/)
+[![License: MITNC-1.1](https://img.shields.io/badge/license-MITNC--1.1-green)](LICENSE)
+
 > *Born from a quiet longing for WinSCP on macOS — crafted where no other tool quite felt like home, and thoughtfully shaped around the workflows I reach for every day.*
 
 Native macOS dual-pane file transfer client & full-window SSH terminal inspired by **WinSCP** and **Material Design 3**, built with **Swift 6 + SwiftUI** (Apple Silicon standalone `.app` — **no Homebrew required to run**).
 
 ![NiscalaSCP Main Window](docs/screenshots/main-light.png)
+
+## Why NiscalaSCP?
+
+| Feature | NiscalaSCP | WinSCP | Cyberduck | Termius | Transmit |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Native macOS (Swift 6 + SwiftUI) | Yes | Windows only | Partial (Java) | Electron | Yes |
+| Dual-pane file commander | Yes | Yes | No (single pane) | No | Yes |
+| Full-window SSH terminal (`SwiftTerm`) | Yes | Separate (PuTTY) | No | Yes | No |
+| Inline editor with line numbers | Yes | External | External | No | Yes |
+| Direct Termius / WinSCP / FileZilla import | Yes | — | Partial | — | No |
+| Built-in TFTP / DHCP / Syslog / Serial Console | Yes | No | No | No | No |
+| Encrypted local vault + external PMs | Yes | Yes | Keychain | Paid cloud | Keychain |
+| Price | **Free (MITNC-1.1)** | Free | Free / Donation | Freemium | Paid |
 
 ## Highlights
 
@@ -57,9 +76,23 @@ Native macOS dual-pane file transfer client & full-window SSH terminal inspired 
 
 ## Installation
 
+### Option 1: Homebrew Tap (Recommended)
+
+```bash
+brew install --cask afifulh/tap/niscalascp
+```
+
+### Option 2: Direct Download (`.dmg`)
+
 Download the latest standalone `.dmg` from [GitHub Releases](https://github.com/afifulh/NiscalaSCP/releases), open it, and drag **NiscalaSCP.app** into **Applications**. All required libraries (`libssh2`, `libcurl`, OpenSSL) are bundled inside the `.app` — no Homebrew installation needed!
 
-Or install via the included Homebrew Cask formula ([Packaging/Homebrew/niscalascp.rb](Packaging/Homebrew/niscalascp.rb)):
+> **First-launch note (Gatekeeper):** NiscalaSCP is currently ad-hoc signed rather than Apple-notarized. If macOS says the app cannot be opened or is damaged, clear the quarantine attribute once in Terminal:
+> ```bash
+> xattr -cr /Applications/NiscalaSCP.app
+> ```
+
+### Option 3: Local Cask Formula
+
 ```bash
 brew install --cask Packaging/Homebrew/niscalascp.rb
 ```
@@ -70,6 +103,10 @@ brew install --cask Packaging/Homebrew/niscalascp.rb
 - [Supported Protocols Reference](docs/PROTOCOLS.md)
 - [TFTP Client & Built-in Server Guide](docs/TFTP_GUIDE.md)
 - [Keyboard Shortcuts](docs/SHORTCUTS.md)
+- [Design System (Material Design 3)](DESIGN.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
 
 ## Build from Source
 
