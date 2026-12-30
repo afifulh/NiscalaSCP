@@ -66,26 +66,42 @@ public final class SerialTerminalSession {
         self.connectedPortPath = portPath
         self.connectedBaudRate = baudRate
 
-        let source = DispatchSource.makeReadSource(fileDescriptor: openedFD, queue: .global(qos: .userInteractive))
-        source.setEventHandler { [weak self] in
-            var buf = [UInt8](repeating: 0, count: 4096)
-            let n = Darwin.read(openedFD, &buf, buf.count)
-            if n > 0 {
-                let bytes = Array(buf[0..<n])
+        let source = Self.makeReadSource(
+            fileDescriptor: openedFD,
+            onData: { [weak self] bytes in
                 Task { @MainActor [weak self] in
                     self?.outputHandler?(bytes[...])
                 }
-            } else if n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR) {
+            },
+            onEOF: { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.disconnect()
                 }
             }
-        }
-        source.setCancelHandler {
-            Darwin.close(openedFD)
-        }
+        )
         self.readSource = source
         source.resume()
+    }
+
+    private nonisolated static func makeReadSource(
+        fileDescriptor: Int32,
+        onData: @escaping @Sendable ([UInt8]) -> Void,
+        onEOF: @escaping @Sendable () -> Void
+    ) -> DispatchSourceRead {
+        let source = DispatchSource.makeReadSource(fileDescriptor: fileDescriptor, queue: .global(qos: .userInteractive))
+        source.setEventHandler {
+            var buf = [UInt8](repeating: 0, count: 4096)
+            let n = Darwin.read(fileDescriptor, &buf, buf.count)
+            if n > 0 {
+                onData(Array(buf[0..<n]))
+            } else if n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR) {
+                onEOF()
+            }
+        }
+        source.setCancelHandler {
+            Darwin.close(fileDescriptor)
+        }
+        return source
     }
 
     public func send(_ data: ArraySlice<UInt8>) {
