@@ -1,0 +1,65 @@
+name: Bug Report
+description: Report a crash, connection failure, or unexpected behavior in NiscalaSCP
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please include the details below so we can reproduce and fix it.
+  - type: input
+    id: app-version
+    attributes:
+      label: NiscalaSCP Version
+      placeholder: e.g. v2.0.4
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS Version & Architecture
+      placeholder: e.g. macOS 15.2 (arm64)
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Protocol / Feature Area
+      options:
+        - SFTP
+        - SCP
+        - SSH Terminal
+        - FTP / FTPS
+        - WebDAV
+        - Amazon S3 / S3-Compatible
+        - TFTP Client / Server
+        - Sysadmin Tools (DHCP / Syslog / Serial / etc.)
+        - Hosts / Importer
+        - Inline Editor / Preview
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open NiscalaSCP
+        2. Connect to ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+      placeholder: What you expected to happen and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Crash Report / Screenshots (optional)
+      description: Paste any relevant log lines or crash stack trace. Remove sensitive hostnames or credentials first.
+    validations:
+      required: false
