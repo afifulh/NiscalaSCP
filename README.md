@@ -132,6 +132,14 @@ open build/NiscalaSCP.app
 ./scripts/capture_screenshots.sh
 ```
 
+**Build lokal di macOS 15 atau 26:** bottle Homebrew (`libssh2`, `curl`, dan dependensinya) dibangun untuk versi macOS mesin, sehingga gerbang minos (`scripts/check_minos.sh`) akan menolak build lokal. Untuk build lokal saja:
+
+```bash
+ALLOW_HIGHER_MINOS=1 ./scripts/bundle.sh
+```
+
+Override ini mengubah kegagalan minos menjadi peringatan. Arsitektur non-arm64 tetap gagal. Override ditolak bila `CI=true`, dan tidak dipakai workflow rilis. App hasil build seperti ini **tidak memenuhi syarat macOS 14** dan tidak boleh dibagikan sebagai rilis.
+
 ## CI/CD
 
 GitHub Actions (`.github/workflows/release.yml`) runs the automated test suite on every push/PR to `main` and automatically builds, packages, and publishes `.dmg`, `.zip`, and `SHA256SUMS.txt` on every `v*` tag.
