@@ -6,7 +6,7 @@ NiscalaSCP is a native macOS dual-pane file transfer client and full-window SSH 
 
 ## 1. Connecting & Managing Sessions
 
-1. NiscalaSCP opens directly to the pinned **`Hosts`** tab (non-closable first tab on the left). Click **`+ New Host`** (or press **`⌘N`**) to open the right-side editor inspector, toggle between **Grid** (cards) and **List** views, and click any host once to edit immediately or double-click to connect.
+1. NiscalaSCP opens directly to the pinned **`Hosts`** tab (non-closable first tab on the left). Click **`+ New Host`** (or press **`⌘N`**) to open the right-side editor inspector, toggle between **Grid** (cards) and **List** views. Click the pencil **Edit** button on a host (or right-click → **Edit Host…**) to open its editor, and double-click a host to connect.
 2. Select a protocol (**SFTP**, **SCP**, **SSH Terminal**, **FTP**, **FTPS**, **WebDAV**, **Amazon S3**, or **TFTP**) and choose a **Device Icon** (**Auto-Detect**, **22 mainstream Linux distros**, macOS, Windows, FreeBSD, network/infrastructure icons, or **`Upload Custom Image…`**). You can also swap icons anytime via right-click **`Change Icon…`** — icons sync live to session tab chips.
 3. Organize your hosts into collapsible **Host Groups** (e.g. `Production`, `Staging`, `Network`), **Duplicate** any saved host (copies profile + local vault credentials), toggle host sorting between **A–Z** (by name) and **Recent** (by last connected time), or click **Import…** (`⌥⌘I`) to auto-scan and migrate sessions from **Termius**, **WinSCP**, **FileZilla**, **Cyberduck**, **Tabby**, **OpenSSH Config**, **CSV**, or **NiscalaSCP JSON**.
 4. Choose a **Password Source**:

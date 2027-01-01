@@ -6,7 +6,7 @@ NiscalaSCP includes both a **TFTP Client** and a **Tftpd64-style Built-in TFTP S
 
 ## Built-in TFTP Server (Serving Firmware / Receiving Config Backups)
 
-1. Click the **TFTP Server** antenna icon in the toolbar (or **Transfer → Built-in TFTP Server…**).
+1. Open **Tools → TFTP Server…** from the toolbar or the macOS menu bar.
 2. Copy your Mac's active **LAN IPv4 address** from the top bar (1-click copy).
 3. Choose the **Root Folder** containing your firmware images or where config backups should be saved.
 4. Choose the **UDP Port**:
