@@ -75,7 +75,8 @@ public final class EmbeddedTerminalSession: Identifiable {
         var args: [String] = [
             "/usr/bin/ssh",
             "-tt",
-            "-o", "StrictHostKeyChecking=accept-new",
+            // This session auto-fills the saved password, so an unknown key must be confirmed first.
+            "-o", "StrictHostKeyChecking=ask",
             "-o", "TCPKeepAlive=yes",
             "-o", "ServerAliveInterval=5",
             "-o", "ServerAliveCountMax=2",
