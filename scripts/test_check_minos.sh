@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tes check_minos.sh dengan binari sungguhan dari clang.
-# Batas default 14.0: arm64 minos 14.0 lulus; minos 15.0, x86_64, dan batas 13.0 gagal.
-# Dibahas juga: dylib minos 15 di dalam bundle, bundle tanpa Mach-O, dan override ALLOW_HIGHER_MINOS.
+# Batas default 26.0: arm64 minos 26.0 lulus; minos 27.0, x86_64, dan batas 25.0 gagal.
+# Dibahas juga: dylib minos 27 di dalam bundle, bundle tanpa Mach-O, dan bahwa ALLOW_HIGHER_MINOS tidak melonggarkan gerbang.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +27,7 @@ build_app_with_lib() {
 # expect <lulus|gagal> <nama-kasus> [batas]
 expect() {
     local want="$1" name="$2" status=0
-    "$CHECK" "$WORK/$name" "${3:-14.0}" >/dev/null 2>&1 || status=$?
+    "$CHECK" "$WORK/$name" "${3:-26.0}" >/dev/null 2>&1 || status=$?
     local got=gagal
     [[ $status -eq 0 ]] && got=lulus
     if [[ "$got" == "$want" ]]; then
@@ -53,26 +53,24 @@ expect_cmd() {
     fi
 }
 
-build arm64_14 arm64 14.0
-build arm64_15 arm64 15.0
-build x86_64_14 x86_64 14.0
-build_app_with_lib app14_lib14 14.0 14.0
-build_app_with_lib app14_lib15 14.0 15.0
+build arm64_26 arm64 26.0
+build arm64_27 arm64 27.0
+build x86_64_26 x86_64 26.0
+build_app_with_lib app26_lib26 26.0 26.0
+build_app_with_lib app26_lib27 26.0 27.0
 mkdir -p "$WORK/kosong/Contents"
 printf 'tidak ada mach-o\n' > "$WORK/kosong/Contents/README.txt"
 
-expect lulus arm64_14
-expect gagal arm64_15
-expect gagal x86_64_14
-expect gagal arm64_14 13.0
-expect lulus app14_lib14
-expect gagal app14_lib15
+expect lulus arm64_26
+expect gagal arm64_27
+expect gagal x86_64_26
+expect gagal arm64_26 25.0
+expect lulus app26_lib26
+expect gagal app26_lib27
 expect gagal kosong
 
-# Override lokal: hanya berlaku di luar CI, dan tidak melonggarkan arsitektur.
-expect_cmd lulus "override lokal (CI tidak diatur)" env -u CI ALLOW_HIGHER_MINOS=1 "$CHECK" "$WORK/arm64_15"
-expect_cmd gagal "override ditolak di CI" env CI=true ALLOW_HIGHER_MINOS=1 "$CHECK" "$WORK/arm64_15"
-expect_cmd gagal "override tidak melonggarkan arsitektur" env -u CI ALLOW_HIGHER_MINOS=1 "$CHECK" "$WORK/x86_64_14"
-expect_cmd gagal "tanpa override, minos 15 tetap gagal" env -u CI -u ALLOW_HIGHER_MINOS "$CHECK" "$WORK/arm64_15"
+# Tidak ada override: ALLOW_HIGHER_MINOS tidak boleh melonggarkan gerbang, dengan atau tanpa CI.
+expect_cmd gagal "ALLOW_HIGHER_MINOS diabaikan (CI tidak diatur)" env -u CI ALLOW_HIGHER_MINOS=1 "$CHECK" "$WORK/arm64_27"
+expect_cmd gagal "ALLOW_HIGHER_MINOS diabaikan (CI=true)" env CI=true ALLOW_HIGHER_MINOS=1 "$CHECK" "$WORK/arm64_27"
 
 echo "Semua tes check_minos lulus."
