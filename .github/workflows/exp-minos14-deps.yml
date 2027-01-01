@@ -42,6 +42,11 @@ jobs:
           for f in $ALL; do
             d="${f:0:1}"; [[ "$f" == lib* ]] && d="lib"
             curl -fsSL --proto "=https" --tlsv1.2 "https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/$d/$f.rb" -o "$TAP/Formula/$f.rb"
+            grep -oE 'Patches/[^"]+' "$TAP/Formula/$f.rb" | sort -u | while read -r pf; do
+              mkdir -p "$TAP/$(dirname "$pf")"
+              curl -fsSL --proto "=https" --tlsv1.2 "https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/$pf" -o "$TAP/$pf"
+              echo "  patch $pf"
+            done
           done
           python3 - "$TAP/Formula" <<'PY'
           import glob, os, re, sys
