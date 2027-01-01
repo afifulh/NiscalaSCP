@@ -2,6 +2,17 @@
 
 All notable changes to **NiscalaSCP** are documented in this file.
 
+## [2.1.0] - 2027-01-01
+
+### Security
+- SSH host keys are now verified on the authenticating connection, including on reconnect and behind jump hosts.
+- Embedded SSH terminals now confirm unknown host keys before auto-filling credentials and disable credential auto-fill when using a jump host.
+- File names sent by a server can no longer write outside the destination folder.
+
+### Changed
+- NiscalaSCP now requires macOS 26 (Tahoe) or later on Apple silicon. Do not install this version on macOS 14 or 15: the app will not open there.
+- Profiles that connect through a jump host ask once to trust the destination host key, and their embedded terminal no longer auto-fills the password.
+
 ## [2.0.4] - 2026-12-30
 
 ### Fixed

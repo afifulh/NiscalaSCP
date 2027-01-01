@@ -13,7 +13,7 @@ Please do not commit directly to `main`.
 
 ## Prerequisites (Building from Source)
 
-- macOS 14+ (Sonoma or newer), Apple Silicon recommended
+- macOS 26+ (Tahoe or newer) on Apple silicon (arm64)
 - Swift 6 toolchain (Xcode or Command Line Tools)
 - Homebrew build dependencies:
 
