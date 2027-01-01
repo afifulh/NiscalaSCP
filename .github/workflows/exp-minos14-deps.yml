@@ -1,5 +1,5 @@
-# EKSPERIMEN (tidak untuk merge): membangun dependensi runtime dari sumber dengan target 14.0,
-# lalu menjalankan gerbang minos (bundle.sh -> check_minos.sh) dan mencatat minos tiap dylib.
+# EKSPERIMEN (tidak untuk merge): membangun dependensi runtime dari sumber dengan target 14.0
+# lewat tap lokal ber-`env :std`, lalu menjalankan gerbang minos (bundle.sh -> check_minos.sh).
 name: EXP minos14 deps
 
 on:
@@ -18,7 +18,6 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ANALYTICS: "1"
       MACOSX_DEPLOYMENT_TARGET: "14.0"
-      HOMEBREW_MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -30,27 +29,28 @@ jobs:
           brew --version | head -2
           sw_vers
           xcrun --show-sdk-version
-          brew config | grep -iE 'macos|xcode|clang' || true
 
-      - name: Bangun dependensi runtime dari sumber (env :std, tap lokal)
+      - name: Siapkan tap lokal env :std dan bangun dependensi
         run: |
           START=$(date +%s)
           DEPS="$(brew deps --topological libssh2 curl | grep -v '^ca-certificates$')"
           ALL="$(printf '%s\n' $DEPS libssh2 curl | awk '!seen[$0]++')"
-          echo "Daftar (tanpa ca-certificates):"; echo "$ALL"
+          echo "Daftar (tanpa ca-certificates):"
+          echo "$ALL"
           TAP="$(brew --repository)/Library/Taps/local/homebrew-dep"
           mkdir -p "$TAP/Formula"
           for f in $ALL; do
             brew cat --formula "$f" > "$TAP/Formula/$f.rb"
-            python3 - "$TAP/Formula/$f.rb" <<'PY'
-import re, sys
-p = sys.argv[1]
-s = open(p, encoding="utf-8").read()
-s2, n = re.subn(r"^(class \S+ < Formula\s*)$", r"\1\n  env :std", s, count=1, flags=re.M)
-assert n == 1, p
-open(p, "w", encoding="utf-8").write(s2)
-PY
           done
+          python3 - "$TAP/Formula" <<'PY'
+          import glob, os, re, sys
+          for p in glob.glob(os.path.join(sys.argv[1], "*.rb")):
+              s = open(p, encoding="utf-8").read()
+              s2, n = re.subn(r"^(class \S+ < Formula\s*)$", r"\1\n  env :std", s, count=1, flags=re.M)
+              assert n == 1, p
+              open(p, "w", encoding="utf-8").write(s2)
+          print("patched", len(glob.glob(os.path.join(sys.argv[1], "*.rb"))), "formula")
+          PY
           git -C "$TAP" init -q
           git -C "$TAP" add -A
           git -C "$TAP" -c user.name=exp -c user.email=exp@example.invalid commit -qm exp
@@ -66,20 +66,19 @@ PY
               brew install --build-from-source --verbose "local/dep/$f" > "build-$f.log" 2>&1 \
               || { echo "GAGAL build $f"; tail -120 "build-$f.log" | sed 's/\x1b\[[0-9;]*m//g'; exit 1; }
             echo "selesai $f dalam $(( $(date +%s) - t0 )) dtk"
-            for d in "$(brew --prefix "$f")"/lib/*.dylib; do
-              [[ -f "$d" ]] && echo "  minos $(otool -arch arm64 -l "$d" | awk '$1=="cmd" && ($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){w=1;next} w&&($1=="minos"||$1=="version"){print $2; exit}') $(basename "$d")"
-            done | head -4
           done
           echo "TOTAL build dependensi: $(( $(date +%s) - START )) dtk"
 
-      - name: Catat minos dependensi
+      - name: Catat minos dependensi yang dibangun
         if: always()
         run: |
-          for f in $(brew --prefix)/lib/*.dylib $(brew --prefix)/opt/*/lib/*.dylib; do
-            [[ -f "$f" ]] || continue
-            [[ "$(file -b "$f")" == *Mach-O* ]] || continue
-            m="$(otool -arch arm64 -l "$f" 2>/dev/null | awk '$1=="cmd" && ($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){w=1;next} w&&($1=="minos"||$1=="version"){print $2; exit}')"
-            echo "$m  $f"
+          for f in $(brew --prefix)/opt/libssh2 $(brew --prefix)/opt/curl $(brew --prefix)/opt/openssl@4 $(brew --prefix)/opt/brotli $(brew --prefix)/opt/libpsl $(brew --prefix)/opt/zstd $(brew --prefix)/opt/nghttp2 $(brew --prefix)/opt/nghttp3 $(brew --prefix)/opt/ngtcp2; do
+            [[ -d "$f/lib" ]] || continue
+            for d in "$f"/lib/*.dylib; do
+              [[ -f "$d" ]] || continue
+              m="$(otool -arch arm64 -l "$d" 2>/dev/null | awk '$1=="cmd" && ($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){w=1;next} w&&($1=="minos"||$1=="version"){print $2; exit}')"
+              echo "$m  $(basename "$d")"
+            done
           done | sort -u
 
       - name: Build app + gerbang minos (bundle.sh)
@@ -92,7 +91,3 @@ PY
         if: always()
         run: |
           ./scripts/check_minos.sh build/NiscalaSCP.app 14.0 || true
-          for f in build/NiscalaSCP.app/Contents/Frameworks/*.dylib build/NiscalaSCP.app/Contents/MacOS/NiscalaSCP; do
-            [[ -f "$f" ]] || continue
-            echo "$(otool -arch arm64 -l "$f" | awk '$1=="cmd" && ($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){w=1;next} w&&($1=="minos"||$1=="version"){print $2; exit}')  $(basename "$f")"
-          done
