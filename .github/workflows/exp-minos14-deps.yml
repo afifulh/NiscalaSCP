@@ -40,7 +40,7 @@ jobs:
           TAP="$(brew --repository)/Library/Taps/local/homebrew-dep"
           mkdir -p "$TAP/Formula"
           for f in $ALL; do
-            brew cat --formula "$f" > "$TAP/Formula/$f.rb"
+            curl -fsSL --proto "=https" --tlsv1.2 "https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/${f:0:1}/$f.rb" -o "$TAP/Formula/$f.rb"
           done
           python3 - "$TAP/Formula" <<'PY'
           import glob, os, re, sys
