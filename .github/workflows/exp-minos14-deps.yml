@@ -46,8 +46,9 @@ jobs:
           import glob, os, re, sys
           for p in glob.glob(os.path.join(sys.argv[1], "*.rb")):
               s = open(p, encoding="utf-8").read()
-              s2, n = re.subn(r"^(class \S+ < Formula\s*)$", r"\1\n  env :std", s, count=1, flags=re.M)
-              assert n == 1, p
+              s2, n = re.subn(r"^(class \S+ < Formula)[^\n]*$", r"\1\n  env :std", s, count=1, flags=re.M)
+              if n != 1:
+                  sys.exit("tidak ada baris class di " + p + ": " + repr(s[:300]))
               open(p, "w", encoding="utf-8").write(s2)
           print("patched", len(glob.glob(os.path.join(sys.argv[1], "*.rb"))), "formula")
           PY
