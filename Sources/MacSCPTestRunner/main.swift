@@ -1137,6 +1137,33 @@ record(runTest("SerialPortScanner strict /dev/cu.* path allowlist") {
     try assertTrue(!SerialPortScanner.isAllowedDevicePath("/dev/tty.usbserial"))
 })
 
+record(runTest("SSH host key gate refuses unknown and changed keys") {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("NiscalaHostKeyGate-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let mgr = SSHKnownHostsManager(fileURL: tempDir.appendingPathComponent("known_hosts.json"))
+    let approved = SSHHostKeyInfo(host: "10.0.0.9", port: 22, keyType: "ssh-ed25519", sha256Fingerprint: "SHA256:aaa")
+    let changed = SSHHostKeyInfo(host: "10.0.0.9", port: 22, keyType: "ssh-ed25519", sha256Fingerprint: "SHA256:bbb")
+
+    do {
+        try mgr.requireTrusted(approved)
+        throw TestFailure(message: "unknown host key was accepted")
+    } catch let error as SSHHostKeyNotTrustedError {
+        try assertEqual(error.result, .unknown(approved))
+    }
+
+    try mgr.trust(info: approved)
+    try mgr.requireTrusted(approved)
+
+    do {
+        try mgr.requireTrusted(changed)
+        throw TestFailure(message: "changed host key was accepted")
+    } catch let error as SSHHostKeyNotTrustedError {
+        try assertEqual(error.result, .mismatched(expected: "SHA256:aaa", actual: changed))
+    }
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

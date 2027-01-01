@@ -1,5 +1,3 @@
-import CLibSSH2Bridge
-import Darwin
 import Foundation
 
 public struct SSHHostKeyInfo: Sendable, Equatable {
@@ -24,6 +22,23 @@ public enum HostKeyVerificationResult: Sendable, Equatable {
     case matched
     case unknown(SSHHostKeyInfo)
     case mismatched(expected: String, actual: SSHHostKeyInfo)
+}
+
+/// The server's host key is unknown or differs from the approved one. Nothing was sent to authenticate.
+public struct SSHHostKeyNotTrustedError: LocalizedError, Sendable {
+    /// `.unknown` or `.mismatched`.
+    public let result: HostKeyVerificationResult
+
+    public var errorDescription: String? {
+        switch result {
+        case .unknown(let info):
+            return "Host key for \(info.hostKeyIdentifier) is not trusted yet (\(info.sha256Fingerprint))."
+        case .mismatched(_, let info):
+            return "Host key for \(info.hostKeyIdentifier) has CHANGED (\(info.sha256Fingerprint))."
+        case .matched:
+            return "Host key verification failed."
+        }
+    }
 }
 
 public final class SSHKnownHostsManager: Sendable {
@@ -63,74 +78,10 @@ public final class SSHKnownHostsManager: Sendable {
         try data.write(to: fileURL, options: .atomic)
     }
 
-    /// Probes the SSH server's SHA-256 host key fingerprint via libssh2 handshake without authenticating.
-    public static func probeHostKey(host: String, port: Int) throws -> SSHHostKeyInfo {
-        _ = macscp_ssh_global_init()
-
-        var hints = addrinfo(
-            ai_flags: 0,
-            ai_family: AF_UNSPEC,
-            ai_socktype: SOCK_STREAM,
-            ai_protocol: IPPROTO_TCP,
-            ai_addrlen: 0,
-            ai_canonname: nil,
-            ai_addr: nil,
-            ai_next: nil
-        )
-        var res: UnsafeMutablePointer<addrinfo>?
-        let gaiRC = getaddrinfo(host, String(port), &hints, &res)
-        guard gaiRC == 0, let firstAddr = res else {
-            throw MacSCPError.connectionFailed("DNS resolution failed for \(host)")
-        }
-        defer { freeaddrinfo(res) }
-
-        var sockFD: Int32 = -1
-        var ptr: UnsafeMutablePointer<addrinfo>? = firstAddr
-        while let current = ptr {
-            let fd = Darwin.socket(current.pointee.ai_family, current.pointee.ai_socktype, current.pointee.ai_protocol)
-            if fd >= 0 {
-                var timeout = timeval(tv_sec: 10, tv_usec: 0)
-                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-                if Darwin.connect(fd, current.pointee.ai_addr, current.pointee.ai_addrlen) == 0 {
-                    sockFD = fd
-                    break
-                }
-                Darwin.close(fd)
-            }
-            ptr = current.pointee.ai_next
-        }
-        guard sockFD >= 0 else {
-            throw MacSCPError.connectionFailed("Could not connect to \(host):\(port)")
-        }
-        defer { Darwin.close(sockFD) }
-
-        guard let sess = macscp_ssh_session_init() else {
-            throw MacSCPError.connectionFailed("Failed to initialize libssh2 session.")
-        }
-        defer {
-            macscp_ssh_session_disconnect(sess, "Probe Complete")
-            macscp_ssh_session_free(sess)
-        }
-
-        let rc = macscp_ssh_session_handshake(sess, sockFD)
-        guard rc == 0 else {
-            throw MacSCPError.connectionFailed("SSH handshake failed during host key probe (\(rc))")
-        }
-
-        guard let hashPtr = macscp_ssh_hostkey_hash_sha256(sess) else {
-            throw MacSCPError.connectionFailed("Unable to obtain SHA-256 host key hash.")
-        }
-        let hashData = Data(bytes: hashPtr, count: 32)
-        let b64 = hashData.base64EncodedString().replacingOccurrences(of: "=", with: "")
-        let typeName = macscp_ssh_hostkey_type_name(sess).map { String(cString: $0) } ?? "unknown"
-
-        return SSHHostKeyInfo(
-            host: host,
-            port: port,
-            keyType: typeName,
-            sha256Fingerprint: "SHA256:\(b64)"
-        )
+    /// Throws unless `info` matches a fingerprint the user has already approved.
+    public func requireTrusted(_ info: SSHHostKeyInfo) throws {
+        let result = verify(info: info)
+        guard result == .matched else { throw SSHHostKeyNotTrustedError(result: result) }
     }
 
     private func loadAll() -> [String: String] {
