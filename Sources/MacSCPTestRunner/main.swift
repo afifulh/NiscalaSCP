@@ -1210,6 +1210,92 @@ record(runTest("Server-supplied file names cannot leave the target directory") {
     try assertTrue(plan.isEmpty, "planner must ignore unsafe remote names")
 })
 
+record(runTest("TerminalAutoAuth skips jump hosts and matches only the expected prompt") {
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    // Jump host configured on profile: auto-fill must be disabled completely.
+    let jumpPasswordProfile = ConnectionProfile(
+        protocolType: .sftp,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .password,
+        jumpHost: "ops@bastion.lan"
+    )
+    try assertTrue(TerminalAutoAuth(profile: jumpPasswordProfile, secret: "target-pass", now: t0) == nil)
+
+    let jumpKeyProfile = ConnectionProfile(
+        protocolType: .ssh,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .privateKey(path: "/tmp/id_target"),
+        jumpHost: " bastion.lan "
+    )
+    try assertTrue(TerminalAutoAuth(profile: jumpKeyProfile, secret: "key-pass", now: t0) == nil)
+
+    // Empty secret or non-secret auth method: disabled.
+    let directPasswordProfile = ConnectionProfile(
+        protocolType: .sftp,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .password
+    )
+    try assertTrue(TerminalAutoAuth(profile: directPasswordProfile, secret: "", now: t0) == nil)
+    let agentProfile = ConnectionProfile(protocolType: .sftp, host: "10.0.0.5", username: "admin", authMethod: .sshAgent)
+    try assertTrue(TerminalAutoAuth(profile: agentProfile, secret: "unused", now: t0) == nil)
+
+    // Direct password auth: refuses another host's prompt (e.g. ~/.ssh/config ProxyJump),
+    // local key passphrases, banners, and host key prompts; fills once on target prompt.
+    guard var pwAuth = TerminalAutoAuth(profile: directPasswordProfile, secret: "target-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for direct password profile")
+    }
+    try assertEqual(pwAuth.consume("ops@bastion.lan's password: ", now: t0), nil)
+    try assertEqual(pwAuth.consume("\r\nEnter passphrase for key '/tmp/id_ed25519': ", now: t0), nil)
+    try assertEqual(pwAuth.consume("\r\nPolicy: never share your password: ok\r\n", now: t0), nil)
+    try assertEqual(pwAuth.consume("Are you sure you want to continue connecting (yes/no/[fingerprint])? ", now: t0), nil)
+    try assertTrue(pwAuth.isPending)
+    try assertEqual(pwAuth.consume("\r\nadmin@10.0.0.", now: t0), nil)
+    try assertEqual(pwAuth.consume("5's password: ", now: t0), "target-pass")
+    try assertTrue(!pwAuth.isPending)
+    try assertEqual(pwAuth.consume("admin@10.0.0.5's password: ", now: t0), nil)
+
+    // Generic PAM / switch prompt with CRLF and ANSI codes still works on direct connections.
+    guard var switchAuth = TerminalAutoAuth(profile: directPasswordProfile, secret: "switch-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for switch profile")
+    }
+    try assertEqual(switchAuth.consume("User Access Verification\r\n\u{1B}[0mPassword: ", now: t0), "switch-pass")
+
+    // IPv6 bracketed host matches OpenSSH's unbracketed prompt.
+    let ipv6Profile = ConnectionProfile(protocolType: .ssh, host: "[2001:db8::1]", username: "admin", authMethod: .password)
+    guard var ipv6Auth = TerminalAutoAuth(profile: ipv6Profile, secret: "v6-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for IPv6 profile")
+    }
+    try assertEqual(ipv6Auth.consume("admin@2001:db8::1's password: ", now: t0), "v6-pass")
+
+    // Timeout clears pending secret.
+    guard var expiredAuth = TerminalAutoAuth(profile: directPasswordProfile, secret: "expired-pass", now: t0, timeout: 12) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for timeout check")
+    }
+    try assertEqual(expiredAuth.consume("admin@10.0.0.5's password: ", now: t0.addingTimeInterval(13)), nil)
+    try assertTrue(!expiredAuth.isPending)
+
+    // Direct private key auth: never sends the passphrase to a remote password prompt or a different key.
+    let directKeyProfile = ConnectionProfile(
+        protocolType: .sftp,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .privateKey(path: "/tmp/id_target")
+    )
+    guard var keyAuth = TerminalAutoAuth(profile: directKeyProfile, secret: "key-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for direct private key profile")
+    }
+    try assertEqual(keyAuth.consume("admin@10.0.0.5's password: ", now: t0), nil)
+    try assertEqual(keyAuth.consume("\r\nPassword: ", now: t0), nil)
+    try assertEqual(keyAuth.consume("\r\nEnter passphrase for key '/tmp/id_other': ", now: t0), nil)
+    try assertTrue(keyAuth.isPending)
+    try assertEqual(keyAuth.consume("\r\nEnter passphrase for key '/tmp/id_target': ", now: t0), "key-pass")
+    try assertTrue(!keyAuth.isPending)
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

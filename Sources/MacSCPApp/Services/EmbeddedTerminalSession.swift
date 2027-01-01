@@ -25,9 +25,7 @@ public final class EmbeddedTerminalSession: Identifiable {
     private var currentCols: UInt16 = 120
 
     // Single-sign-on auto-auth state (cleared immediately after use or timeout)
-    private var pendingAutoSecret: String?
-    private var autoAuthDeadline: Date?
-    private var autoAuthBuffer: String = ""
+    private var pendingAutoAuth: TerminalAutoAuth?
 
     public init() {}
 
@@ -66,11 +64,7 @@ public final class EmbeddedTerminalSession: Identifiable {
         sessionVersion += 1
         transcriptData.removeAll(keepingCapacity: true)
 
-        if !secret.isEmpty {
-            pendingAutoSecret = secret
-            autoAuthDeadline = Date().addingTimeInterval(12)
-            autoAuthBuffer = ""
-        }
+        pendingAutoAuth = TerminalAutoAuth(profile: profile, secret: secret)
 
         var args: [String] = [
             "/usr/bin/ssh",
@@ -206,9 +200,7 @@ public final class EmbeddedTerminalSession: Identifiable {
             }
         }
 
-        pendingAutoSecret = nil
-        autoAuthDeadline = nil
-        autoAuthBuffer = ""
+        pendingAutoAuth = nil
         isRunning = false
     }
 
@@ -263,31 +255,17 @@ public final class EmbeddedTerminalSession: Identifiable {
     }
 
     private func handleAutoLoginIfNeeded(with data: Data) {
-        guard let secret = pendingAutoSecret else { return }
-        if let deadline = autoAuthDeadline, Date() > deadline {
-            pendingAutoSecret = nil
-            autoAuthDeadline = nil
-            autoAuthBuffer = ""
-            return
-        }
-
+        guard var autoAuth = pendingAutoAuth else { return }
         let chunk = String(decoding: data, as: UTF8.self)
-        autoAuthBuffer += chunk
-        if autoAuthBuffer.count > 512 {
-            autoAuthBuffer = String(autoAuthBuffer.suffix(512))
-        }
-
-        let lower = autoAuthBuffer.lowercased()
-        if lower.contains("password:") || lower.contains("passphrase for key") {
-            // Clear immediately so credentials are only sent once and never retained
-            pendingAutoSecret = nil
-            autoAuthDeadline = nil
-            autoAuthBuffer = ""
+        let secret = autoAuth.consume(chunk)
+        pendingAutoAuth = autoAuth.isPending ? autoAuth : nil
+        if let secret {
             sendText(secret + "\r")
         }
     }
 
     private func handleProcessEOF() {
+        pendingAutoAuth = nil
         isRunning = false
         if childPID > 0 {
             var status: Int32 = 0
