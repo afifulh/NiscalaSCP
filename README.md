@@ -76,6 +76,8 @@ Native macOS dual-pane file transfer client & full-window SSH terminal inspired 
 
 ## Installation
 
+**Requirements:** macOS 14 (Sonoma) or later on Apple silicon (arm64). Intel Macs are not supported.
+
 ### Option 1: Homebrew Tap (Recommended)
 
 ```bash

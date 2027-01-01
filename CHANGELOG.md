@@ -2,6 +2,11 @@
 
 All notable changes to **NiscalaSCP** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- `scripts/bundle.sh` now fails the build when any bundled Mach-O is not arm64 or has a minimum macOS (`minos`) above 14.0 (`scripts/check_minos.sh`). Until the dependency build runs on macOS 14, the next release build is expected to fail this gate.
+
 ## [2.0.4] - 2026-12-30
 
 ### Fixed

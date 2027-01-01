@@ -14,6 +14,9 @@ if [[ -z "${SDKROOT:-}" && -d "/Library/Developer/CommandLineTools/SDKs/MacOSX26
     export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
 fi
 
+# Batas minimum macOS (sesuai Package.swift dan cask). Dipakai juga oleh check_minos.sh.
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+
 echo "Building $APP_NAME (release)..."
 cd "$ROOT_DIR"
 swift build -c release --build-system native --disable-sandbox
@@ -89,6 +92,10 @@ if otool -L "$MACOS_DIR/$APP_NAME" "$FRAMEWORKS_DIR"/*.dylib 2>/dev/null | grep 
 fi
 
 echo "Verified: 0 external Homebrew dylib references!"
+
+# Gerbang: semua Mach-O harus arm64 dan minos <= batas. Gagal = build gagal.
+"$ROOT_DIR/scripts/check_minos.sh" "$APP_BUNDLE" "$MACOSX_DEPLOYMENT_TARGET"
+
 echo "Signing standalone bundle..."
 for lib in "$FRAMEWORKS_DIR"/*.dylib; do
     [[ -f "$lib" ]] && codesign --force --sign - "$lib" >/dev/null 2>&1 || true
