@@ -32,12 +32,28 @@ jobs:
           xcrun --show-sdk-version
           brew config | grep -iE 'macos|xcode|clang' || true
 
-      - name: Bangun dependensi runtime dari sumber (urutan topologi)
+      - name: Bangun dependensi runtime dari sumber (env :std, tap lokal)
         run: |
           START=$(date +%s)
-          DEPS="$(brew deps --topological libssh2 curl)"
+          DEPS="$(brew deps --topological libssh2 curl | grep -v '^ca-certificates$')"
           ALL="$(printf '%s\n' $DEPS libssh2 curl | awk '!seen[$0]++')"
-          echo "Daftar:"; echo "$ALL"
+          echo "Daftar (tanpa ca-certificates):"; echo "$ALL"
+          TAP="$(brew --repository)/Library/Taps/local/homebrew-dep"
+          mkdir -p "$TAP/Formula"
+          for f in $ALL; do
+            brew cat --formula "$f" > "$TAP/Formula/$f.rb"
+            python3 - "$TAP/Formula/$f.rb" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+s2, n = re.subn(r"^(class \S+ < Formula\s*)$", r"\1\n  env :std", s, count=1, flags=re.M)
+assert n == 1, p
+open(p, "w", encoding="utf-8").write(s2)
+PY
+          done
+          git -C "$TAP" init -q
+          git -C "$TAP" add -A
+          git -C "$TAP" -c user.name=exp -c user.email=exp@example.invalid commit -qm exp
           for f in $ALL; do
             if brew list --versions "$f" >/dev/null 2>&1; then
               brew uninstall --ignore-dependencies --force "$f" || true
@@ -45,10 +61,14 @@ jobs:
           done
           for f in $ALL; do
             t0=$(date +%s)
-            echo "=== build $f"
-            env MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS="-mmacosx-version-min=14.0" LDFLAGS="-mmacosx-version-min=14.0" brew install --build-from-source --env=std --verbose "$f" > "build-$f.log" 2>&1 || { echo "GAGAL build $f"; tail -80 "build-$f.log"; exit 1; }
-            for d in "$(brew --prefix "$f")"/lib/*.dylib; do [[ -f "$d" ]] && echo "  minos $(otool -arch arm64 -l "$d" | awk '$1=="cmd" && ($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){w=1;next} w&&($1=="minos"||$1=="version"){print $2; exit}') $(basename "$d")"; done | head -6
+            echo "=== build $f (env :std)"
+            env MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS="-mmacosx-version-min=14.0" LDFLAGS="-mmacosx-version-min=14.0" \
+              brew install --build-from-source --verbose "local/dep/$f" > "build-$f.log" 2>&1 \
+              || { echo "GAGAL build $f"; tail -120 "build-$f.log" | sed 's/\x1b\[[0-9;]*m//g'; exit 1; }
             echo "selesai $f dalam $(( $(date +%s) - t0 )) dtk"
+            for d in "$(brew --prefix "$f")"/lib/*.dylib; do
+              [[ -f "$d" ]] && echo "  minos $(otool -arch arm64 -l "$d" | awk '$1=="cmd" && ($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){w=1;next} w&&($1=="minos"||$1=="version"){print $2; exit}') $(basename "$d")"
+            done | head -4
           done
           echo "TOTAL build dependensi: $(( $(date +%s) - START )) dtk"
 
