@@ -36,7 +36,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           # Baris pertama tampil di dialog update aplikasi (teks polos, tanpa markdown).
           # Catatan otomatis ditambahkan di bawah teks ini. Pertahankan selama minimum macOS 26.
