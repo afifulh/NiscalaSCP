@@ -72,7 +72,7 @@ public actor SFTPClient: RemoteFileSystem {
             if rc <= 0 { break }
 
             let name = String(decoding: nameBuf.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            if name == "." || name == ".." { continue }
+            guard PathUtilities.isSafeFileName(name) else { continue }
 
             let fullPath = PathUtilities.joinRemotePath(normalized, name)
             let isDir = macscp_sftp_is_dir(attrs.permissions) != 0

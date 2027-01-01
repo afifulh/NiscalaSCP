@@ -1164,6 +1164,52 @@ record(runTest("SSH host key gate refuses unknown and changed keys") {
     }
 })
 
+record(runTest("Server-supplied file names cannot leave the target directory") {
+    for good in ["report.pdf", ".zshenv", "..hidden", "name with spaces", "a\\b"] {
+        try assertTrue(PathUtilities.isSafeFileName(good), "should accept \(good.debugDescription)")
+    }
+    for bad in ["", ".", "..", "../x", "a/b", "/etc", "a\u{0}b", "../\u{0301}x"] {
+        try assertTrue(!PathUtilities.isSafeFileName(bad), "should reject \(bad.debugDescription)")
+    }
+
+    let mlsd = "type=file;size=1; ../../.zshenv\ntype=file;size=1; ok.txt"
+    try assertEqual(FTPListParser.parseMLSD(output: mlsd, basePath: "/srv").map(\.name), ["ok.txt"])
+
+    let ls = """
+    -rw-r--r-- 1 app www 1 Jan 15 10:20 ../../.zshenv
+    -rw-r--r-- 1 app www 1 Jan 15 10:20 ok.txt
+    """
+    try assertEqual(SCPListingParser.parse(output: ls, basePath: "/srv").map(\.name), ["ok.txt"])
+
+    let s3 = """
+    <ListBucketResult>
+      <Contents><Key>assets/..</Key><Size>1</Size></Contents>
+      <Contents><Key>assets/sub/evil</Key><Size>1</Size></Contents>
+      <Contents><Key>assets/ok.txt</Key><Size>1</Size></Contents>
+      <CommonPrefixes><Prefix>assets/../</Prefix></CommonPrefixes>
+    </ListBucketResult>
+    """
+    try assertEqual(S3XMLParser.parseListObjectsV2(data: Data(s3.utf8), currentPrefix: "assets/").map(\.name), ["ok.txt"])
+
+    let dav = """
+    <D:multistatus xmlns:D="DAV:">
+      <D:response><D:href>/dav/docs/notes.md</D:href>
+        <D:propstat><D:prop><D:displayname>../../.zshenv</D:displayname></D:prop></D:propstat>
+      </D:response>
+    </D:multistatus>
+    """
+    let davEntries = WebDAVXMLParser.parse(data: Data(dav.utf8), requestedPath: "/docs", basePathPrefix: "/dav")
+    try assertEqual(davEntries.map(\.name), ["notes.md"])
+
+    let plan = DirectorySyncPlanner.plan(
+        localDir: "/l", localEntries: [],
+        remoteDir: "/r",
+        remoteEntries: [FileEntry(name: "../../.zshenv", path: "/r/x", isDirectory: false, size: 1)],
+        direction: .remoteToLocal, deleteExtraneous: false
+    )
+    try assertTrue(plan.isEmpty, "planner must ignore unsafe remote names")
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)

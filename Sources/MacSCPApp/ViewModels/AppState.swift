@@ -1341,7 +1341,8 @@ public final class AppState {
 
     public func quickLookRemoteFile(_ entry: FileEntry) {
         let tab = activeTab
-        guard let client = tab.client, tab.isConnected, !entry.isDirectory else { return }
+        guard let client = tab.client, tab.isConnected, !entry.isDirectory,
+              PathUtilities.isSafeFileName(entry.name) else { return }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -1398,7 +1399,8 @@ public final class AppState {
 
     public func compareFiles(localEntry: FileEntry, remoteEntry: FileEntry) {
         let tab = activeTab
-        guard let client = tab.client, tab.isConnected else { return }
+        guard let client = tab.client, tab.isConnected,
+              PathUtilities.isSafeFileName(remoteEntry.name) else { return }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -1741,6 +1743,10 @@ public final class AppState {
             var existingNames = Set((try? FileManager.default.contentsOfDirectory(atPath: destDir.path)) ?? [])
 
             for entry in entries {
+                guard PathUtilities.isSafeFileName(entry.name) else {
+                    log("Skipped unsafe file name from server: \(entry.name.debugDescription)", level: "ERROR")
+                    continue
+                }
                 var finalName = entry.name
                 let candidateDest = destDir.appendingPathComponent(finalName)
 
@@ -2072,6 +2078,10 @@ public final class AppState {
         let children = try await client.listDirectory(at: remotePath)
         for child in children {
             try Task.checkCancellation()
+            guard PathUtilities.isSafeFileName(child.name) else {
+                log("Skipped unsafe file name from server: \(child.name.debugDescription)", level: "ERROR")
+                continue
+            }
             let childLocal = localURL.appendingPathComponent(child.name)
             if child.isDirectory {
                 try await downloadDirectoryRecursive(client: client, remotePath: child.path, localURL: childLocal, itemID: itemID)
