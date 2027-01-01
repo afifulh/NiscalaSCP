@@ -33,8 +33,8 @@ jobs:
       - name: Siapkan tap lokal env :std dan bangun dependensi
         run: |
           START=$(date +%s)
-          DEPS="$(brew deps --topological libssh2 curl | grep -v '^ca-certificates$')"
-          ALL="$(printf '%s\n' $DEPS libssh2 curl | awk '!seen[$0]++')"
+          # Daftar eksplisit (urutan topologi) dari dylib yang dimuat bundle: brew deps tidak memuat semuanya.
+          ALL="openssl@4 brotli zstd libnghttp2 libnghttp3 libngtcp2 libpsl libssh2 curl"
           echo "Daftar (tanpa ca-certificates):"
           echo "$ALL"
           TAP="$(brew --repository)/Library/Taps/local/homebrew-dep"
@@ -69,7 +69,7 @@ jobs:
           for f in $ALL; do
             t0=$(date +%s)
             echo "=== build $f (env :std)"
-            env MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS="-mmacosx-version-min=14.0" LDFLAGS="-mmacosx-version-min=14.0" \
+            env HOMEBREW_FAKE_MACOS=14.0 MACOSX_DEPLOYMENT_TARGET=14.0 \
               brew install --build-from-source --verbose "local/dep/$f" > "build-$f.log" 2>&1 \
               || { echo "GAGAL build $f"; tail -120 "build-$f.log" | sed 's/\x1b\[[0-9;]*m//g'; exit 1; }
             echo "selesai $f dalam $(( $(date +%s) - t0 )) dtk"
