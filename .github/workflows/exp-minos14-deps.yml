@@ -87,6 +87,14 @@ jobs:
               echo "$m  $(basename "$d")"
             done
           done | sort -u
+          echo "--- built_as_bottle (libssh2, curl, openssl@4):"
+          brew info --json=v2 libssh2 curl openssl@4 | grep -oE '"(name|built_as_bottle)":[^,]*' || true
+          echo "--- baris log build yang memuat target deployment/minos:"
+          for lg in build-*.log; do
+            [[ -f "$lg" ]] || continue
+            echo "## $lg"
+            sed 's/\x1b\[[0-9;]*m//g' "$lg" | grep -iE 'mmacosx|version-min|deployment|platform_version|MACOSX|-target ' | head -12 | cut -c1-260 || true
+          done
 
       - name: Build app + gerbang minos (bundle.sh)
         run: |
