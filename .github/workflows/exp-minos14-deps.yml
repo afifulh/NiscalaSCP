@@ -49,7 +49,7 @@ jobs:
       - name: Bangun dependensi runtime dari sumber (target 14.0)
         run: |
           START=$(date +%s)
-          ALL="openssl@4 brotli zstd libnghttp2 libnghttp3 libngtcp2 libpsl libssh2 curl"
+          ALL="openssl@4 brotli zstd libnghttp2 libnghttp3 libngtcp2 gettext libpsl libssh2 curl"
           for f in $ALL; do
             if brew list --versions "$f" >/dev/null 2>&1; then
               brew uninstall --ignore-dependencies --force "$f" || true
