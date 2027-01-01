@@ -4,8 +4,12 @@ All notable changes to **NiscalaSCP** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `ALLOW_HIGHER_MINOS=1` untuk build lokal di macOS 15/26: kegagalan gerbang minos menjadi peringatan. Ditolak bila `CI=true`. Tidak memenuhi syarat macOS 14; jangan dipakai untuk rilis.
+- Tes gerbang minos untuk dylib minos 15 di dalam bundle, bundle tanpa Mach-O, dan override.
+
 ### Changed
-- `scripts/bundle.sh` now fails the build when any bundled Mach-O is not arm64 or has a minimum macOS (`minos`) above 14.0 (`scripts/check_minos.sh`). Until the dependency build runs on macOS 14, the next release build is expected to fail this gate.
+- `scripts/bundle.sh` now fails the build when any bundled Mach-O is not arm64 or has a minimum macOS (`minos`) above 14.0 (`scripts/check_minos.sh`). Batas 14.0 adalah konstanta, tidak dibaca dari lingkungan. Until the dependency build runs on macOS 14, the next release build is expected to fail this gate.
 
 ## [2.0.4] - 2026-12-30
 
