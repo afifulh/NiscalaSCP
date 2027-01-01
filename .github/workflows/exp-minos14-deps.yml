@@ -18,6 +18,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ANALYTICS: "1"
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+      HOMEBREW_MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -30,37 +31,25 @@ jobs:
           sw_vers
           xcrun --show-sdk-version
 
-      - name: Siapkan tap lokal env :std dan bangun dependensi
+      - name: Patch superenv Homebrew agar menghormati HOMEBREW_MACOSX_DEPLOYMENT_TARGET (hanya runner CI sekali pakai)
+        run: |
+          python3 - <<'PY'
+          import subprocess, pathlib
+          repo = subprocess.check_output(["brew", "--repository"], text=True).strip()
+          p = pathlib.Path(repo) / "Library/Homebrew/extend/os/mac/extend/ENV/super.rb"
+          s = p.read_text(encoding="utf-8")
+          old = 'self["HOMEBREW_MACOSX_DEPLOYMENT_TARGET"] = MacOS.version.to_s'
+          new = 'self["HOMEBREW_MACOSX_DEPLOYMENT_TARGET"] = ENV.fetch("HOMEBREW_MACOSX_DEPLOYMENT_TARGET", MacOS.version.to_s)'
+          assert s.count(old) == 1, "baris tidak ditemukan"
+          p.write_text(s.replace(old, new), encoding="utf-8")
+          print("patched", p)
+          PY
+          grep -n 'HOMEBREW_MACOSX_DEPLOYMENT_TARGET"\] =' "$(brew --repository)/Library/Homebrew/extend/os/mac/extend/ENV/super.rb"
+
+      - name: Bangun dependensi runtime dari sumber (target 14.0)
         run: |
           START=$(date +%s)
-          # Daftar eksplisit (urutan topologi) dari dylib yang dimuat bundle: brew deps tidak memuat semuanya.
           ALL="openssl@4 brotli zstd libnghttp2 libnghttp3 libngtcp2 libpsl libssh2 curl"
-          echo "Daftar (tanpa ca-certificates):"
-          echo "$ALL"
-          TAP="$(brew --repository)/Library/Taps/local/homebrew-dep"
-          mkdir -p "$TAP/Formula"
-          for f in $ALL; do
-            d="${f:0:1}"; [[ "$f" == lib* ]] && d="lib"
-            curl -fsSL --proto "=https" --tlsv1.2 "https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/$d/$f.rb" -o "$TAP/Formula/$f.rb"
-            grep -oE 'Patches/[^"]+' "$TAP/Formula/$f.rb" | sort -u | while read -r pf; do
-              mkdir -p "$TAP/$(dirname "$pf")"
-              curl -fsSL --proto "=https" --tlsv1.2 "https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/$pf" -o "$TAP/$pf"
-              echo "  patch $pf"
-            done
-          done
-          python3 - "$TAP/Formula" <<'PY'
-          import glob, os, re, sys
-          for p in glob.glob(os.path.join(sys.argv[1], "*.rb")):
-              s = open(p, encoding="utf-8").read()
-              s2, n = re.subn(r"^(class \S+ < Formula)[^\n]*$", r"\1\n  env :std", s, count=1, flags=re.M)
-              if n != 1:
-                  sys.exit("tidak ada baris class di " + p + ": " + repr(s[:300]))
-              open(p, "w", encoding="utf-8").write(s2)
-          print("patched", len(glob.glob(os.path.join(sys.argv[1], "*.rb"))), "formula")
-          PY
-          git -C "$TAP" init -q
-          git -C "$TAP" add -A
-          git -C "$TAP" -c user.name=exp -c user.email=exp@example.invalid commit -qm exp
           for f in $ALL; do
             if brew list --versions "$f" >/dev/null 2>&1; then
               brew uninstall --ignore-dependencies --force "$f" || true
@@ -68,11 +57,11 @@ jobs:
           done
           for f in $ALL; do
             t0=$(date +%s)
-            echo "=== build $f (env :std)"
-            env HOMEBREW_FAKE_MACOS=14.0 MACOSX_DEPLOYMENT_TARGET=14.0 \
-              brew install --build-from-source --verbose "local/dep/$f" > "build-$f.log" 2>&1 \
+            echo "=== build $f"
+            brew install --build-from-source --verbose "$f" > "build-$f.log" 2>&1 \
               || { echo "GAGAL build $f"; tail -120 "build-$f.log" | sed 's/\x1b\[[0-9;]*m//g'; exit 1; }
             echo "selesai $f dalam $(( $(date +%s) - t0 )) dtk"
+            sed 's/\x1b\[[0-9;]*m//g' "build-$f.log" | grep -oE 'mmacosx-version-min=[0-9.]+' | sort | uniq -c | sed "s/^/  $f flag: /"
           done
           echo "TOTAL build dependensi: $(( $(date +%s) - START )) dtk"
 
