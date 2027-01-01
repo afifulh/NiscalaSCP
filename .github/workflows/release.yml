@@ -16,7 +16,7 @@ jobs:
   release:
     # Environment "release" mewajibkan persetujuan maintainer sebelum job ini berjalan.
     environment: release
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
