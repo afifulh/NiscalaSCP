@@ -46,7 +46,8 @@ jobs:
           for f in $ALL; do
             t0=$(date +%s)
             echo "=== build $f"
-            brew install --build-from-source --verbose "$f" > "build-$f.log" 2>&1 || { echo "GAGAL build $f"; tail -80 "build-$f.log"; exit 1; }
+            env MACOSX_DEPLOYMENT_TARGET=14.0 CFLAGS="-mmacosx-version-min=14.0" LDFLAGS="-mmacosx-version-min=14.0" brew install --build-from-source --env=std --verbose "$f" > "build-$f.log" 2>&1 || { echo "GAGAL build $f"; tail -80 "build-$f.log"; exit 1; }
+            for d in "$(brew --prefix "$f")"/lib/*.dylib; do [[ -f "$d" ]] && echo "  minos $(otool -arch arm64 -l "$d" | awk '$1=="cmd" && ($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){w=1;next} w&&($1=="minos"||$1=="version"){print $2; exit}') $(basename "$d")"; done | head -6
             echo "selesai $f dalam $(( $(date +%s) - t0 )) dtk"
           done
           echo "TOTAL build dependensi: $(( $(date +%s) - START )) dtk"
