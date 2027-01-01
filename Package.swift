@@ -11,7 +11,7 @@ let package = Package(
         .executable(name: "NiscalaSCP", targets: ["NiscalaSCP"])
     ],
     dependencies: [
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", "1.6.0"..<"1.99.0")
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", "1.6.0"..<"2.0.0")
     ],
     targets: [
         .target(
