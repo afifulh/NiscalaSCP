@@ -13,7 +13,7 @@ Please do not commit directly to `main`.
 
 ## Prerequisites (Building from Source)
 
-- macOS 14+ (Sonoma or newer), Apple Silicon recommended
+- macOS 26+ (Tahoe or newer), Apple silicon (arm64). Intel Macs are not supported.
 - Swift 6 toolchain (Xcode or Command Line Tools)
 - Homebrew build dependencies:
 
@@ -35,13 +35,7 @@ open build/NiscalaSCP.app
 ./scripts/package_dmg.sh
 ```
 
-**Build lokal di macOS 15 atau 26:** bottle Homebrew (`libssh2`, `curl`, dan dependensinya) dibangun untuk versi macOS mesin, sehingga gerbang minos (`scripts/check_minos.sh`) akan menolak build lokal. Untuk build lokal saja:
-
-```bash
-ALLOW_HIGHER_MINOS=1 ./scripts/bundle.sh
-```
-
-Override ini mengubah kegagalan minos menjadi peringatan. Arsitektur non-arm64 tetap gagal. Override ditolak bila `CI=true`, dan tidak dipakai workflow rilis. App hasil build seperti ini **tidak memenuhi syarat macOS 14** dan tidak boleh dibagikan sebagai rilis.
+**Gerbang minos:** `scripts/bundle.sh` menjalankan `scripts/check_minos.sh`, yang menolak Mach-O bukan arm64 atau dengan minos di atas 26.0. Tidak ada override. Bila build dependensi gagal gerbang, laporkan; jangan melonggarkan batas.
 
 ## UI & Code Conventions
 

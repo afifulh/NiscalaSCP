@@ -1,7 +1,7 @@
 # NiscalaSCP
 
 [![Latest Release](https://img.shields.io/github/v/release/afifulh/NiscalaSCP?label=release&color=blue)](https://github.com/afifulh/NiscalaSCP/releases/latest)
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)](https://github.com/afifulh/NiscalaSCP/releases/latest)
+[![macOS 26+](https://img.shields.io/badge/macOS-26%2B-black)](https://github.com/afifulh/NiscalaSCP/releases/latest)
 [![Apple Silicon](https://img.shields.io/badge/arch-arm64-orange)](https://github.com/afifulh/NiscalaSCP/releases/latest)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138)](https://www.swift.org/)
 [![License: MITNC-1.1](https://img.shields.io/badge/license-MITNC--1.1-green)](LICENSE)
@@ -76,7 +76,7 @@ Native macOS dual-pane file transfer client & full-window SSH terminal inspired 
 
 ## Installation
 
-**Requirements:** macOS 14 (Sonoma) or later on Apple silicon (arm64). Intel Macs are not supported.
+**Requirements:** macOS 26 (Tahoe) or later on Apple silicon (arm64). Intel Macs are not supported.
 
 ### Option 1: Homebrew Tap (Recommended)
 
@@ -132,13 +132,7 @@ open build/NiscalaSCP.app
 ./scripts/capture_screenshots.sh
 ```
 
-**Build lokal di macOS 15 atau 26:** bottle Homebrew (`libssh2`, `curl`, dan dependensinya) dibangun untuk versi macOS mesin, sehingga gerbang minos (`scripts/check_minos.sh`) akan menolak build lokal. Untuk build lokal saja:
-
-```bash
-ALLOW_HIGHER_MINOS=1 ./scripts/bundle.sh
-```
-
-Override ini mengubah kegagalan minos menjadi peringatan. Arsitektur non-arm64 tetap gagal. Override ditolak bila `CI=true`, dan tidak dipakai workflow rilis. App hasil build seperti ini **tidak memenuhi syarat macOS 14** dan tidak boleh dibagikan sebagai rilis.
+**Gerbang minos:** `scripts/bundle.sh` menjalankan `scripts/check_minos.sh`, yang menolak Mach-O bukan arm64 atau dengan minos di atas 26.0. Tidak ada override.
 
 ## CI/CD
 
