@@ -11,7 +11,7 @@ public enum FTPListParser {
             guard let spaceIdx = line.firstIndex(of: " ") else { continue }
             let factsPart = String(line[..<spaceIdx])
             let name = String(line[line.index(after: spaceIdx)...])
-            if name.isEmpty || name == "." || name == ".." { continue }
+            guard PathUtilities.isSafeFileName(name) else { continue }
 
             var facts: [String: String] = [:]
             for pair in factsPart.split(separator: ";") {

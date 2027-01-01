@@ -112,8 +112,9 @@ public final class WebDAVXMLParser: NSObject, XMLParserDelegate {
             return
         }
 
-        let name = displayName.isEmpty ? PathUtilities.lastPathComponent(normalized) : displayName
-        if name.isEmpty || name == "/" { return }
+        // `displayname` is free text from the server; fall back to the URL segment when it is not a usable file name.
+        let name = PathUtilities.isSafeFileName(displayName) ? displayName : PathUtilities.lastPathComponent(normalized)
+        guard PathUtilities.isSafeFileName(name) else { return }
 
         entries.append(FileEntry(
             name: name,

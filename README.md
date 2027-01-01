@@ -1,7 +1,7 @@
 # NiscalaSCP
 
 [![Latest Release](https://img.shields.io/github/v/release/afifulh/NiscalaSCP?label=release&color=blue)](https://github.com/afifulh/NiscalaSCP/releases/latest)
-[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)](https://github.com/afifulh/NiscalaSCP/releases/latest)
+[![macOS 26+](https://img.shields.io/badge/macOS-26%2B-black)](https://github.com/afifulh/NiscalaSCP/releases/latest)
 [![Apple Silicon](https://img.shields.io/badge/arch-arm64-orange)](https://github.com/afifulh/NiscalaSCP/releases/latest)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138)](https://www.swift.org/)
 [![License: MITNC-1.1](https://img.shields.io/badge/license-MITNC--1.1-green)](LICENSE)
@@ -75,6 +75,8 @@ Native macOS dual-pane file transfer client & full-window SSH terminal inspired 
 | ![Help Center](docs/screenshots/help-center.png) | |
 
 ## Installation
+
+**Requirements:** macOS 26 (Tahoe) or later on Apple silicon (arm64). Intel Macs are not supported.
 
 ### Option 1: Homebrew Tap (Recommended)
 

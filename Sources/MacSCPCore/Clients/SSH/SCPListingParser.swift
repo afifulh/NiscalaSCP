@@ -10,7 +10,7 @@ public enum SCPListingParser {
             let line = String(rawLine).trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("total ") { continue }
             guard let entry = parseLine(line, basePath: normalizedBase) else { continue }
-            if entry.name == "." || entry.name == ".." { continue }
+            guard PathUtilities.isSafeFileName(entry.name) else { continue }
             entries.append(entry)
         }
         return entries
