@@ -35,6 +35,8 @@ open build/NiscalaSCP.app
 ./scripts/package_dmg.sh
 ```
 
+**Gerbang minos:** `scripts/bundle.sh` menjalankan `scripts/check_minos.sh`, yang menolak Mach-O bukan arm64 atau dengan minos di atas 26.0. Tidak ada override. Bila build dependensi gagal gerbang, laporkan; jangan melonggarkan batas.
+
 ## UI & Code Conventions
 
 - Follow the Material Design 3 and anti-slop guidelines in [DESIGN.md](DESIGN.md).

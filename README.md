@@ -132,6 +132,8 @@ open build/NiscalaSCP.app
 ./scripts/capture_screenshots.sh
 ```
 
+**Gerbang minos:** `scripts/bundle.sh` menjalankan `scripts/check_minos.sh`, yang menolak Mach-O bukan arm64 atau dengan minos di atas 26.0. Tidak ada override.
+
 ## CI/CD
 
 GitHub Actions (`.github/workflows/release.yml`) runs the automated test suite on every push/PR to `main` and automatically builds, packages, and publishes `.dmg`, `.zip`, and `SHA256SUMS.txt` on every `v*` tag.

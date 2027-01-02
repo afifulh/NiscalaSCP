@@ -2,6 +2,15 @@
 
 All notable changes to **NiscalaSCP** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Tes gerbang minos untuk dylib minos 27 di dalam bundle dan bundle tanpa Mach-O.
+
+### Changed
+- `Package.swift` (swift-tools-version 6.2, `.macOS(.v26)`) dan target kompilasi bundle (`MACOSX_DEPLOYMENT_TARGET` 26.0) disamakan dengan minimum macOS 26; sebelumnya 14.0.
+- `scripts/bundle.sh` gagal bila ada Mach-O di bundle yang bukan arm64 atau minos-nya di atas 26.0 (`scripts/check_minos.sh`). Batas ini konstanta, tidak dibaca dari lingkungan. Tidak ada override.
+
 ## [2.1.0] - 2027-01-01
 
 ### Security

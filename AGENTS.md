@@ -16,7 +16,7 @@ Panduan untuk agen AI dan kontributor otomatis di repo ini. Kontribusi manusia t
 
 - Tes: `swift run --build-system native NiscalaSCPTestRunner`
 - Build aplikasi: `./scripts/bundle.sh` (butuh macOS dengan Homebrew `libssh2` dan `curl`).
-- Target minimum: macOS 14 dan arm64 (Apple silicon). Jangan menurunkan batas ini tanpa keputusan maintainer.
+- Target minimum: macOS 26 dan arm64 (Apple silicon). Jangan menurunkan batas ini tanpa keputusan maintainer.
 - Pada PR, CI GitHub Actions (runner macOS) hanya menjalankan test runner; aplikasi dibangun saat tag (`.github/workflows/release.yml`). Jangan menganggap perubahan teruji hanya karena lokal berhasil.
 - Perilaku baru wajib punya tes.
 
