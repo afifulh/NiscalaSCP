@@ -34,6 +34,9 @@ jobs:
       - name: Run NiscalaSCP Automated Test Suite
         run: swift run --build-system native NiscalaSCPTestRunner
 
+      - name: Run Swift unit tests
+        run: swift test --build-system native --disable-sandbox
+
       # package_dmg.sh memanggil bundle.sh, yang memuat gerbang minos (check_minos.sh).
       - name: Build Standalone NiscalaSCP.app & Package DMG/ZIP
         run: |
