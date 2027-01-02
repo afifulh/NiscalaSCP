@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      # Batas minimum macOS (sesuai Package.swift dan cask).
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install native build dependencies
+        run: brew install libssh2 curl
+
+      - name: Compile NiscalaSCP (release, arm64)
+        run: swift build -c release --build-system native --disable-sandbox
+
+      - name: Run NiscalaSCP Automated Test Suite
+        run: swift run --build-system native NiscalaSCPTestRunner
+
+      - name: Run Swift unit tests
+        run: swift test --build-system native --disable-sandbox
+
+      - name: Test minos gate (check_minos.sh)
+        run: ./scripts/test_check_minos.sh
