@@ -96,7 +96,7 @@ public final class S3XMLParser: NSObject, XMLParserDelegate {
         } else {
             name = key
         }
-        guard !name.isEmpty else { return }
+        guard PathUtilities.isSafeFileName(name) else { return }
 
         entries.append(FileEntry(
             name: name,
@@ -119,7 +119,7 @@ public final class S3XMLParser: NSObject, XMLParserDelegate {
         } else {
             stripped = clean
         }
-        guard !stripped.isEmpty else { return }
+        guard PathUtilities.isSafeFileName(stripped) else { return }
 
         entries.append(FileEntry(
             name: stripped,

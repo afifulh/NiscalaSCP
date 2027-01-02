@@ -1,10 +1,10 @@
 cask "niscalascp" do
-  version "2.0.4"
-  sha256 "43e0c2b6f955cb1b65b6abf8016d8262df3bed017d3261855ed0d50672fa2315"
+  version "2.1.0"
+  sha256 "b03400956f9685f27bc4528f17e13ad0bf42c3b57da664e6e945e78645ee0f10"
 
   url "https://github.com/afifulh/NiscalaSCP/releases/download/v#{version}/NiscalaSCP-#{version}-arm64.dmg"
   name "NiscalaSCP"
-  desc "Native macOS dual-pane file transfer client & SSH terminal inspired by WinSCP"
+  desc "Native dual-pane file transfer client & SSH terminal inspired by WinSCP"
   homepage "https://github.com/afifulh/NiscalaSCP"
 
   livecheck do
@@ -16,6 +16,11 @@ cask "niscalascp" do
   depends_on macos: :tahoe
 
   app "NiscalaSCP.app"
+
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-cr", "#{appdir}/NiscalaSCP.app"]
+  end
 
   zap trash: [
     "~/Library/Application Support/NiscalaSCP",

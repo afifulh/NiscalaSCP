@@ -1137,6 +1137,165 @@ record(runTest("SerialPortScanner strict /dev/cu.* path allowlist") {
     try assertTrue(!SerialPortScanner.isAllowedDevicePath("/dev/tty.usbserial"))
 })
 
+record(runTest("SSH host key gate refuses unknown and changed keys") {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("NiscalaHostKeyGate-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let mgr = SSHKnownHostsManager(fileURL: tempDir.appendingPathComponent("known_hosts.json"))
+    let approved = SSHHostKeyInfo(host: "10.0.0.9", port: 22, keyType: "ssh-ed25519", sha256Fingerprint: "SHA256:aaa")
+    let changed = SSHHostKeyInfo(host: "10.0.0.9", port: 22, keyType: "ssh-ed25519", sha256Fingerprint: "SHA256:bbb")
+
+    do {
+        try mgr.requireTrusted(approved)
+        throw TestFailure(message: "unknown host key was accepted")
+    } catch let error as SSHHostKeyNotTrustedError {
+        try assertEqual(error.result, .unknown(approved))
+    }
+
+    try mgr.trust(info: approved)
+    try mgr.requireTrusted(approved)
+
+    do {
+        try mgr.requireTrusted(changed)
+        throw TestFailure(message: "changed host key was accepted")
+    } catch let error as SSHHostKeyNotTrustedError {
+        try assertEqual(error.result, .mismatched(expected: "SHA256:aaa", actual: changed))
+    }
+})
+
+record(runTest("Server-supplied file names cannot leave the target directory") {
+    for good in ["report.pdf", ".zshenv", "..hidden", "name with spaces", "a\\b"] {
+        try assertTrue(PathUtilities.isSafeFileName(good), "should accept \(good.debugDescription)")
+    }
+    for bad in ["", ".", "..", "../x", "a/b", "/etc", "a\u{0}b", "../\u{0301}x"] {
+        try assertTrue(!PathUtilities.isSafeFileName(bad), "should reject \(bad.debugDescription)")
+    }
+
+    let mlsd = "type=file;size=1; ../../.zshenv\ntype=file;size=1; ok.txt"
+    try assertEqual(FTPListParser.parseMLSD(output: mlsd, basePath: "/srv").map(\.name), ["ok.txt"])
+
+    let ls = """
+    -rw-r--r-- 1 app www 1 Jan 15 10:20 ../../.zshenv
+    -rw-r--r-- 1 app www 1 Jan 15 10:20 ok.txt
+    """
+    try assertEqual(SCPListingParser.parse(output: ls, basePath: "/srv").map(\.name), ["ok.txt"])
+
+    let s3 = """
+    <ListBucketResult>
+      <Contents><Key>assets/..</Key><Size>1</Size></Contents>
+      <Contents><Key>assets/sub/evil</Key><Size>1</Size></Contents>
+      <Contents><Key>assets/ok.txt</Key><Size>1</Size></Contents>
+      <CommonPrefixes><Prefix>assets/../</Prefix></CommonPrefixes>
+    </ListBucketResult>
+    """
+    try assertEqual(S3XMLParser.parseListObjectsV2(data: Data(s3.utf8), currentPrefix: "assets/").map(\.name), ["ok.txt"])
+
+    let dav = """
+    <D:multistatus xmlns:D="DAV:">
+      <D:response><D:href>/dav/docs/notes.md</D:href>
+        <D:propstat><D:prop><D:displayname>../../.zshenv</D:displayname></D:prop></D:propstat>
+      </D:response>
+    </D:multistatus>
+    """
+    let davEntries = WebDAVXMLParser.parse(data: Data(dav.utf8), requestedPath: "/docs", basePathPrefix: "/dav")
+    try assertEqual(davEntries.map(\.name), ["notes.md"])
+
+    let plan = DirectorySyncPlanner.plan(
+        localDir: "/l", localEntries: [],
+        remoteDir: "/r",
+        remoteEntries: [FileEntry(name: "../../.zshenv", path: "/r/x", isDirectory: false, size: 1)],
+        direction: .remoteToLocal, deleteExtraneous: false
+    )
+    try assertTrue(plan.isEmpty, "planner must ignore unsafe remote names")
+})
+
+record(runTest("TerminalAutoAuth skips jump hosts and matches only the expected prompt") {
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    // Jump host configured on profile: auto-fill must be disabled completely.
+    let jumpPasswordProfile = ConnectionProfile(
+        protocolType: .sftp,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .password,
+        jumpHost: "ops@bastion.lan"
+    )
+    try assertTrue(TerminalAutoAuth(profile: jumpPasswordProfile, secret: "target-pass", now: t0) == nil)
+
+    let jumpKeyProfile = ConnectionProfile(
+        protocolType: .ssh,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .privateKey(path: "/tmp/id_target"),
+        jumpHost: " bastion.lan "
+    )
+    try assertTrue(TerminalAutoAuth(profile: jumpKeyProfile, secret: "key-pass", now: t0) == nil)
+
+    // Empty secret or non-secret auth method: disabled.
+    let directPasswordProfile = ConnectionProfile(
+        protocolType: .sftp,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .password
+    )
+    try assertTrue(TerminalAutoAuth(profile: directPasswordProfile, secret: "", now: t0) == nil)
+    let agentProfile = ConnectionProfile(protocolType: .sftp, host: "10.0.0.5", username: "admin", authMethod: .sshAgent)
+    try assertTrue(TerminalAutoAuth(profile: agentProfile, secret: "unused", now: t0) == nil)
+
+    // Direct password auth: refuses another host's prompt (e.g. ~/.ssh/config ProxyJump),
+    // local key passphrases, banners, and host key prompts; fills once on target prompt.
+    guard var pwAuth = TerminalAutoAuth(profile: directPasswordProfile, secret: "target-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for direct password profile")
+    }
+    try assertEqual(pwAuth.consume("ops@bastion.lan's password: ", now: t0), nil)
+    try assertEqual(pwAuth.consume("\r\nEnter passphrase for key '/tmp/id_ed25519': ", now: t0), nil)
+    try assertEqual(pwAuth.consume("\r\nPolicy: never share your password: ok\r\n", now: t0), nil)
+    try assertEqual(pwAuth.consume("Are you sure you want to continue connecting (yes/no/[fingerprint])? ", now: t0), nil)
+    try assertTrue(pwAuth.isPending)
+    try assertEqual(pwAuth.consume("\r\nadmin@10.0.0.", now: t0), nil)
+    try assertEqual(pwAuth.consume("5's password: ", now: t0), "target-pass")
+    try assertTrue(!pwAuth.isPending)
+    try assertEqual(pwAuth.consume("admin@10.0.0.5's password: ", now: t0), nil)
+
+    // Generic PAM / switch prompt with CRLF and ANSI codes still works on direct connections.
+    guard var switchAuth = TerminalAutoAuth(profile: directPasswordProfile, secret: "switch-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for switch profile")
+    }
+    try assertEqual(switchAuth.consume("User Access Verification\r\n\u{1B}[0mPassword: ", now: t0), "switch-pass")
+
+    // IPv6 bracketed host matches OpenSSH's unbracketed prompt.
+    let ipv6Profile = ConnectionProfile(protocolType: .ssh, host: "[2001:db8::1]", username: "admin", authMethod: .password)
+    guard var ipv6Auth = TerminalAutoAuth(profile: ipv6Profile, secret: "v6-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for IPv6 profile")
+    }
+    try assertEqual(ipv6Auth.consume("admin@2001:db8::1's password: ", now: t0), "v6-pass")
+
+    // Timeout clears pending secret.
+    guard var expiredAuth = TerminalAutoAuth(profile: directPasswordProfile, secret: "expired-pass", now: t0, timeout: 12) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for timeout check")
+    }
+    try assertEqual(expiredAuth.consume("admin@10.0.0.5's password: ", now: t0.addingTimeInterval(13)), nil)
+    try assertTrue(!expiredAuth.isPending)
+
+    // Direct private key auth: never sends the passphrase to a remote password prompt or a different key.
+    let directKeyProfile = ConnectionProfile(
+        protocolType: .sftp,
+        host: "10.0.0.5",
+        username: "admin",
+        authMethod: .privateKey(path: "/tmp/id_target")
+    )
+    guard var keyAuth = TerminalAutoAuth(profile: directKeyProfile, secret: "key-pass", now: t0) else {
+        throw TestFailure(message: "expected TerminalAutoAuth for direct private key profile")
+    }
+    try assertEqual(keyAuth.consume("admin@10.0.0.5's password: ", now: t0), nil)
+    try assertEqual(keyAuth.consume("\r\nPassword: ", now: t0), nil)
+    try assertEqual(keyAuth.consume("\r\nEnter passphrase for key '/tmp/id_other': ", now: t0), nil)
+    try assertTrue(keyAuth.isPending)
+    try assertEqual(keyAuth.consume("\r\nEnter passphrase for key '/tmp/id_target': ", now: t0), "key-pass")
+    try assertTrue(!keyAuth.isPending)
+})
+
 print("Results: \(passed) passed, \(failed) failed.")
 if failed > 0 {
     exit(1)
