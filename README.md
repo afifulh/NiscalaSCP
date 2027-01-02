@@ -99,6 +99,8 @@ Download the latest standalone `.dmg` from [GitHub Releases](https://github.com/
 brew install --cask Packaging/Homebrew/niscalascp.rb
 ```
 
+This formula is a copy of the tap cask. Its `postflight` runs `xattr -cr` on `NiscalaSCP.app` to clear the quarantine attribute after install.
+
 ## Documentation
 
 - [User Guide](docs/USER_GUIDE.md)
@@ -139,7 +141,7 @@ open build/NiscalaSCP.app
 Two GitHub Actions workflows run on macOS 26 (`macos-26`):
 
 - **CI** (`.github/workflows/ci.yml`) runs on every pull request and push to `main`. It compiles the release build for arm64 with `MACOSX_DEPLOYMENT_TARGET=26.0`, runs the test runner, `swift test`, and the minos gate tests (`scripts/test_check_minos.sh`).
-- **Release** (`.github/workflows/release.yml`) runs only on `v*` tags, inside the `release` environment, which requires maintainer approval before the job starts. It runs the same tests, then builds, packages, and publishes `.dmg`, `.zip`, and `SHA256SUMS.txt`. The packaging step includes the minos gate.
+- **Release** (`.github/workflows/release.yml`) runs only on `v*` tags, inside the `release` environment, which requires maintainer approval before the job starts. It runs the test runner and `swift test` (not the minos gate tests), then builds, packages, and publishes `.dmg`, `.zip`, and `SHA256SUMS.txt`. The packaging step includes the minos gate.
 
 ## License
 
