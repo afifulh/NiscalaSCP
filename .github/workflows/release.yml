@@ -45,6 +45,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          # Baris pertama tampil di dialog update aplikasi (teks polos, tanpa markdown).
+          # Catatan otomatis ditambahkan di bawah teks ini. Pertahankan selama minimum macOS 26.
+          body: |
+            Requires macOS 26 (Tahoe) or later. Do NOT install this update on macOS 14 or 15: the app will not open.
+            This release contains security fixes. Updating is recommended on macOS 26 or later.
           generate_release_notes: true
           files: |
             dist/NiscalaSCP-*.dmg

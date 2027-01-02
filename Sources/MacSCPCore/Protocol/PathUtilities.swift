@@ -40,6 +40,14 @@ public enum PathUtilities {
         return norm.split(separator: "/").last.map(String.init) ?? "/"
     }
 
+    /// True when `name` is a single file name that cannot leave the directory it is joined to.
+    /// Names in directory listings are chosen by the server and must pass this before use.
+    /// Compares UTF-8 bytes: `String.contains("/")` misses a slash followed by a combining mark.
+    public static func isSafeFileName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".."
+            && !name.utf8.contains { $0 == UInt8(ascii: "/") || $0 == 0 }
+    }
+
     /// Safely single-quotes a path for POSIX sh remote commands (prevents command injection).
     public static func posixShellQuote(_ input: String) -> String {
         "'" + input.replacingOccurrences(of: "'", with: "'\\''") + "'"

@@ -10,6 +10,11 @@ final class SSHSession {
     private(set) var socketFD: Int32 = -1
     private(set) var session: OpaquePointer?
     private var jumpTunnel: SSHJumpTunnel?
+    private let knownHosts: SSHKnownHostsManager
+
+    init(knownHosts: SSHKnownHostsManager = .shared) {
+        self.knownHosts = knownHosts
+    }
 
     var isConnected: Bool {
         socketFD >= 0 && session != nil
@@ -47,6 +52,15 @@ final class SSHSession {
             let msg = lastErrorMessage(sess) ?? "SSH handshake failed (code \(handshakeRC))"
             disconnect()
             throw MacSCPError.connectionFailed(msg)
+        }
+
+        // Verify on this very session, before any credential leaves the machine. The identity is the
+        // target host, also when the TCP connection goes through a jump-host tunnel on 127.0.0.1.
+        do {
+            try verifyHostKey(session: sess, host: profile.host, port: profile.port)
+        } catch {
+            disconnect()
+            throw error
         }
 
         try authenticate(session: sess, profile: profile, credentials: credentials)
@@ -142,6 +156,20 @@ final class SSHSession {
             String(data: stderrData, encoding: .utf8) ?? "",
             exitCode
         )
+    }
+
+    private func verifyHostKey(session sess: OpaquePointer, host: String, port: Int) throws {
+        guard let hashPtr = macscp_ssh_hostkey_hash_sha256(sess) else {
+            throw MacSCPError.connectionFailed("Unable to obtain SHA-256 host key hash.")
+        }
+        let b64 = Data(bytes: hashPtr, count: 32).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        let typeName = macscp_ssh_hostkey_type_name(sess).map { String(cString: $0) } ?? "unknown"
+        try knownHosts.requireTrusted(SSHHostKeyInfo(
+            host: host,
+            port: port,
+            keyType: typeName,
+            sha256Fingerprint: "SHA256:\(b64)"
+        ))
     }
 
     private func authenticate(

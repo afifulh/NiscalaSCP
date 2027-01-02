@@ -21,7 +21,7 @@ struct HelpSheet: View {
             title: "Quick Start",
             icon: "bolt.fill",
             sections: [
-                ("Connecting to a Server", "Click the + button in the tab bar or press ⌘N to open Saved Sessions. Choose a protocol (SFTP, SCP, SSH Terminal, FTP/FTPS, WebDAV, S3, or TFTP), sort hosts by A–Z or Recent, fill in your details, and click Connect. Double-clicking any saved host connects immediately."),
+                ("Connecting to a Server", "Click the + button in the tab bar or press ⌘N to open the New Host form in the Hosts tab. Choose a protocol (SFTP, SCP, SSH Terminal, FTP/FTPS, WebDAV, S3, or TFTP), sort hosts by A–Z or Recent, fill in your details, and click Connect. Double-clicking any saved host connects immediately."),
                 ("Multi-Tab Sessions & Host Groups", "Press ⌘T to open a new host tab while keeping existing connections active. Organize servers into Host Groups (e.g. Production, Staging), or click Import… (⌥⌘I) to migrate sessions from Termius, WinSCP, FileZilla, Cyberduck, OpenSSH, CSV, or JSON. Closing active tabs (⌘W), disconnecting, or quitting (⌘Q) asks for confirmation first."),
                 ("Double-Click to Edit / Preview", "Double-clicking any Local file opens it in your default macOS app. Double-clicking any Remote file downloads it to a temp folder, opens it in your default editor/viewer, and automatically uploads changes on save."),
                 ("Breadcrumbs & Favorite Folders", "Click any folder segment in the path bar to jump up quickly, click the edit icon to type a path manually, or click the ★ star button to bookmark favorite folders per host.")
@@ -44,7 +44,7 @@ struct HelpSheet: View {
             title: "Built-in TFTP Server",
             icon: "antenna.radiowaves.left.and.right",
             sections: [
-                ("Serving Firmware & Receiving Backups", "Click the antenna icon in the toolbar (or Transfer → Built-in TFTP Server…) to serve any local macOS folder to routers, switches, APs, or embedded boards."),
+                ("Serving Firmware & Receiving Backups", "Open Tools → TFTP Server… from the toolbar or the macOS menu bar to serve any local macOS folder to routers, switches, APs, or embedded boards."),
                 ("Port 6969 vs Port 69", "macOS reserves ports below 1024 for root. Default port 6969 works immediately without sudo. Copy your Mac's LAN IPv4 address directly from the top of the TFTP Server sheet."),
                 ("Security", "The server defaults to Read-Only mode (enable 'Allow Uploads' only when backing up device configs) and strictly blocks path traversal (../) attempts.")
             ]

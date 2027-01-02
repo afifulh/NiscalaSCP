@@ -52,7 +52,7 @@ public enum DirectorySyncPlanner {
         deleteExtraneous: Bool
     ) -> [SyncActionItem] {
         let localFiles = Dictionary(uniqueKeysWithValues: localEntries.filter { !$0.isDirectory }.map { ($0.name, $0) })
-        let remoteFiles = Dictionary(uniqueKeysWithValues: remoteEntries.filter { !$0.isDirectory }.map { ($0.name, $0) })
+        let remoteFiles = Dictionary(uniqueKeysWithValues: remoteEntries.filter { !$0.isDirectory && PathUtilities.isSafeFileName($0.name) }.map { ($0.name, $0) })
         let allNames = Set(localFiles.keys).union(remoteFiles.keys).sorted {
             $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
         }

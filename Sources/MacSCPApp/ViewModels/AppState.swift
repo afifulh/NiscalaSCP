@@ -548,7 +548,7 @@ public final class AppState {
     public func reconnectActiveTab() async {
         guard let profile = activeTab.profile else { return }
         let secret = activeTab.activeSecret
-        await connect(profile: profile, secret: secret, inNewTab: false, skipHostKeyCheck: true)
+        await connect(profile: profile, secret: secret, inNewTab: false)
     }
 
     public func checkForUpdatesOnLaunch() {
@@ -891,13 +891,13 @@ public final class AppState {
         errorMessage = message
     }
 
-    public func connect(profile: ConnectionProfile, secret: String, inNewTab: Bool? = nil, skipHostKeyCheck: Bool = false) async {
+    public func connect(profile: ConnectionProfile, secret: String, inNewTab: Bool? = nil) async {
         // Prevent duplicate concurrent connects to the same host (e.g. impatient double-clicks).
         guard connectingProfileID != profile.id else { return }
         connectingProfileID = profile.id
         connectingStatusMessage = "Connecting to \(profile.displayTitle) (\(profile.protocolType.displayName))…"
 
-        // Clear connecting state on early exits (PM error, host-key prompt, etc.)
+        // Clear connecting state on early exits (PM error, etc.)
         var handedOffToTab = false
         defer {
             if !handedOffToTab {
@@ -919,7 +919,7 @@ public final class AppState {
                         provider: provider,
                         databasePath: dbPath
                     ) { [weak self] in
-                        await self?.connect(profile: profile, secret: "", inNewTab: inNewTab, skipHostKeyCheck: skipHostKeyCheck)
+                        await self?.connect(profile: profile, secret: "", inNewTab: inNewTab)
                     }
                     return
                 }
@@ -930,34 +930,6 @@ public final class AppState {
                 presentError(error.localizedDescription)
                 log("Password Manager error: \(error.localizedDescription)", level: "ERROR")
                 return
-            }
-        }
-
-        // Verify SSH host key fingerprint before authenticating
-        if !skipHostKeyCheck && (profile.protocolType == .sftp || profile.protocolType == .scp) {
-            connectingStatusMessage = "Verifying host key for \(profile.host)…"
-            let host = profile.host
-            let port = profile.port
-            do {
-                let probed = try await Task.detached(priority: .userInitiated) {
-                    try SSHKnownHostsManager.probeHostKey(host: host, port: port)
-                }.value
-                let verification = knownHosts.verify(info: probed)
-                switch verification {
-                case .matched:
-                    break
-                case .unknown, .mismatched:
-                    pendingHostKeyPrompt = PendingHostKeyPrompt(
-                        result: verification,
-                        profile: profile,
-                        secret: resolvedSecret,
-                        inNewTab: inNewTab
-                    )
-                    return
-                }
-            } catch {
-                // Let normal connection report the detailed error if probe fails
-                log("Host key probe note: \(error.localizedDescription)", level: "WARN")
             }
         }
 
@@ -1036,8 +1008,19 @@ public final class AppState {
                 }
                 isHostsTabActive = true
             }
-            presentError(error.localizedDescription)
-            log("Connection failed: \(error.localizedDescription)", level: "ERROR")
+            if let hostKeyError = error as? SSHHostKeyNotTrustedError {
+                // Refused before authentication; ask the user, then connect again.
+                pendingHostKeyPrompt = PendingHostKeyPrompt(
+                    result: hostKeyError.result,
+                    profile: profile,
+                    secret: resolvedSecret,
+                    inNewTab: inNewTab
+                )
+                log(hostKeyError.localizedDescription, level: "WARN")
+            } else {
+                presentError(error.localizedDescription)
+                log("Connection failed: \(error.localizedDescription)", level: "ERROR")
+            }
         }
     }
 
@@ -1048,13 +1031,17 @@ public final class AppState {
                 try knownHosts.trust(info: info)
                 log("Trusted SSH host key for \(info.hostKeyIdentifier) (\(info.sha256Fingerprint))")
             } catch {
-                log("Failed to save known host: \(error.localizedDescription)", level: "WARN")
+                // Reconnecting would only show the same prompt again.
+                pendingHostKeyPrompt = nil
+                presentError("Could not save the trusted host key: \(error.localizedDescription)")
+                log("Failed to save known host: \(error.localizedDescription)", level: "ERROR")
+                return
             }
         case .matched:
             break
         }
         pendingHostKeyPrompt = nil
-        await connect(profile: prompt.profile, secret: prompt.secret, inNewTab: prompt.inNewTab, skipHostKeyCheck: true)
+        await connect(profile: prompt.profile, secret: prompt.secret, inNewTab: prompt.inNewTab)
     }
 
     public func disconnect() async {
@@ -1354,7 +1341,8 @@ public final class AppState {
 
     public func quickLookRemoteFile(_ entry: FileEntry) {
         let tab = activeTab
-        guard let client = tab.client, tab.isConnected, !entry.isDirectory else { return }
+        guard let client = tab.client, tab.isConnected, !entry.isDirectory,
+              PathUtilities.isSafeFileName(entry.name) else { return }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -1411,7 +1399,8 @@ public final class AppState {
 
     public func compareFiles(localEntry: FileEntry, remoteEntry: FileEntry) {
         let tab = activeTab
-        guard let client = tab.client, tab.isConnected else { return }
+        guard let client = tab.client, tab.isConnected,
+              PathUtilities.isSafeFileName(remoteEntry.name) else { return }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -1754,6 +1743,10 @@ public final class AppState {
             var existingNames = Set((try? FileManager.default.contentsOfDirectory(atPath: destDir.path)) ?? [])
 
             for entry in entries {
+                guard PathUtilities.isSafeFileName(entry.name) else {
+                    log("Skipped unsafe file name from server: \(entry.name.debugDescription)", level: "ERROR")
+                    continue
+                }
                 var finalName = entry.name
                 let candidateDest = destDir.appendingPathComponent(finalName)
 
@@ -2085,6 +2078,10 @@ public final class AppState {
         let children = try await client.listDirectory(at: remotePath)
         for child in children {
             try Task.checkCancellation()
+            guard PathUtilities.isSafeFileName(child.name) else {
+                log("Skipped unsafe file name from server: \(child.name.debugDescription)", level: "ERROR")
+                continue
+            }
             let childLocal = localURL.appendingPathComponent(child.name)
             if child.isDirectory {
                 try await downloadDirectoryRecursive(client: client, remotePath: child.path, localURL: childLocal, itemID: itemID)
