@@ -93,14 +93,6 @@ Download the latest standalone `.dmg` from [GitHub Releases](https://github.com/
 > xattr -cr /Applications/NiscalaSCP.app
 > ```
 
-### Option 3: Local Cask Formula
-
-```bash
-brew install --cask Packaging/Homebrew/niscalascp.rb
-```
-
-This formula is a copy of the tap cask. Its `postflight` runs `xattr -cr` on `NiscalaSCP.app` to clear the quarantine attribute after install.
-
 ## Documentation
 
 - [User Guide](docs/USER_GUIDE.md)
